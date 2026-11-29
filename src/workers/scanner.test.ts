@@ -1,0 +1,34 @@
+import { expect, it, vi } from 'vitest'
+import { Scanner } from './scanner'
+import { presets, type Preset } from '../core/policy'
+import { MockPerceptionAdapter } from '../adapters/MockPerceptionAdapter'
+
+it.each(Object.keys(presets) as Preset[])('detects mock %s fields through the worker protocol', async preset => {
+  const worker = new Scanner()
+  expect(await worker.handle({ type: 'INIT', adapter: 'mock', policy: presets[preset] })).toEqual({ type: 'READY' })
+  const result = await worker.handle({ type: 'SCAN_FRAME', frame: { timestamp: 42, demo: { preset, popup: false } } })
+  expect(result?.type).toBe('SCAN_RESULT')
+  if (result?.type === 'SCAN_RESULT') {
+    expect(result.regions).toHaveLength(3)
+    expect(result.regions[0]).not.toHaveProperty('text')
+    expect(result.timestamp).toBe(42)
+  }
+})
+it('detects sudden OTP and applies the next policy change', async () => {
+  const scanner = new Scanner()
+  const frame = { timestamp: 200, demo: { preset: 'gamer' as const, popup: true } }
+  await scanner.handle({ type: 'INIT', adapter: 'mock', policy: presets.gamer })
+  expect(await scanner.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: expect.arrayContaining([expect.objectContaining({ label: 'otp' })]) })
+  await scanner.handle({ type: 'UPDATE_POLICY', policy: { enabled: ['otp'], whitelist: ['048216'] } })
+  expect(await scanner.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: [] })
+})
+it('never fabricates OCR results on a live input', async () => {
+  expect(await new MockPerceptionAdapter().scan({ timestamp: 0 })).toEqual([])
+})
+it.each(['paddle', 'face'] as const)('reports unavailable %s adapter and closes rejected frames', async adapter => {
+  const scanner = new Scanner()
+  expect(await scanner.handle({ type: 'INIT', adapter, policy: presets.gamer })).toMatchObject({ type: 'ERROR' })
+  const bitmap = { close: vi.fn() }
+  expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 1, bitmap: bitmap as unknown as ImageBitmap } })).toMatchObject({ type: 'ERROR' })
+  expect(bitmap.close).toHaveBeenCalledOnce()
+})

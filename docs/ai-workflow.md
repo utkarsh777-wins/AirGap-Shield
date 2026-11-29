@@ -17,3 +17,9 @@ Verification passed. TypeScript, 46 Vitest tests, and the production PWA build.
 The circular queue takes ownership on push and lends a frame for one synchronous draw. Consuming, evicting, switching delay, and teardown release owned resources. A tracker retains missed regions through 400 ms and eases only the trailing edges so smoothing still covers the newest observation.
 
 Verification passed. TypeScript, 53 Vitest tests, and the production PWA build.
+
+## M4 · Worker and adapters
+
+The worker serializes typed requests and returns normalized regions, labels, capture time, and scan latency. OCR text stays inside the scan path. The synthetic renderer and adapter share fixtures. Live sources receive no synthetic observations. Optional PaddleOCR and face adapters report explicit initialization errors until local models are integrated.
+
+Verification passed. TypeScript, 60 Vitest tests, and the production PWA build.
