@@ -31,3 +31,7 @@ The renderer caps acquisition at 15 frames per second. Mock snapshots store scen
 The first shell check assumed the product name was a single HTML text node. It now verifies rendered text and the mock startup state. Browser review prompted a full-width mobile source selector and an on-canvas reveal indicator. Added coverage for alphabetic high-entropy tokens.
 
 Verification passed. TypeScript, 61 Vitest tests, and the production PWA build. An isolated headless Chrome session exercised canvas reveal/re-lock, a dragged manual zone, three presets, three mask styles, the delay toggle, the OTP trigger, and expanded view. Synthetic webcam and display streams rendered with zero mock detections. Offline reload restored the mock worker and masks. Desktop and 390 px mobile screenshots were inspected. Physical capture devices and native sharing dialogs require human review.
+
+## M6 · Final verification and handoff
+
+The final sequential gate passed on Node 24.20.0. TypeScript reported no errors, all 61 tests passed across four files, and Vite generated the production worker and service worker with a 364.28 KiB precache. The morning report includes commit references, repeatable launch commands, acceptance steps and the remaining human integration decisions.
