@@ -23,3 +23,11 @@ Verification passed. TypeScript, 53 Vitest tests, and the production PWA build.
 The worker serializes typed requests and returns normalized regions, labels, capture time, and scan latency. OCR text stays inside the scan path. The synthetic renderer and adapter share fixtures. Live sources receive no synthetic observations. Optional PaddleOCR and face adapters report explicit initialization errors until local models are integrated.
 
 Verification passed. TypeScript, 60 Vitest tests, and the production PWA build.
+
+## M5 · Interactive studio
+
+The renderer caps acquisition at 15 frames per second. Mock snapshots store scene descriptors. Real capture uses bounded, aspect-preserving canvas snapshots and releases backing stores on close. Timestamped scan history matches delayed frames to the observed scene. A new mock scene waits for its first matching scan before display. Session-local overrides and manual zones stay in memory. User gestures initiate video-only capture, and source switches stop existing tracks.
+
+The first shell check assumed the product name was a single HTML text node. It now verifies rendered text and the mock startup state. Browser review prompted a full-width mobile source selector and an on-canvas reveal indicator. Added coverage for alphabetic high-entropy tokens.
+
+Verification passed. TypeScript, 61 Vitest tests, and the production PWA build. An isolated headless Chrome session exercised canvas reveal/re-lock, a dragged manual zone, three presets, three mask styles, the delay toggle, the OTP trigger, and expanded view. Synthetic webcam and display streams rendered with zero mock detections. Offline reload restored the mock worker and masks. Desktop and 390 px mobile screenshots were inspected. Physical capture devices and native sharing dialogs require human review.

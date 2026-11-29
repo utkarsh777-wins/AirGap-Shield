@@ -16,6 +16,7 @@ describe('OCR region detectors', () => {
     ['api-key', 'sk-demo12345678', 'sk-demo12345678'], ['api-key', 'ghp_demo12345678', 'ghp_demo12345678'],
     ['api-key', 'AIzaDemo12345678', 'AIzaDemo12345678'], ['api-key', 'AKIA0000000000000000', 'AKIA0000000000000000'],
     ['env', 'DB_PASSWORD="demo-value"', 'demo-value'], ['entropy', 'a1B2c3D4e5F6g7H8', 'a1B2c3D4e5F6g7H8'],
+    ['entropy', 'qAzWsXeDcRfVtGbY', 'qAzWsXeDcRfVtGbY'],
     ['phone', '+91 98765 43210', '+91 98765 43210'], ['dob', 'DOB: 31/07/2000', '31/07/2000'],
   ])('classifies %s in %s', (kind, text, value) => {
     const found = detect(text, all)

@@ -3,5 +3,8 @@ import { expect, it } from 'vitest'
 import { Studio } from './Studio'
 
 it('renders the studio shell before capture permissions are requested', () => {
-  expect(renderToStaticMarkup(<Studio />)).toContain('AirGap Shield')
+  const shell = renderToStaticMarkup(<Studio />)
+  expect(shell.replace(/<[^>]+>/g, '')).toContain('AirGap Shield')
+  expect(shell).toContain('Mock Demo Feed')
+  expect(shell).toContain('Waiting for detections')
 })

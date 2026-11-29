@@ -37,7 +37,7 @@ const rules: Rule[] = [
   { kind: 'phone', pattern: /(?<!\d)(?:\+91[ -]?)?[6-9]\d{4}[ -]?\d{5}\b/g },
   { kind: 'dob', pattern: /\b(?:dob|birth(?:day)?|date of birth)\s*[:=-]?\s*(?<value>(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}))\b/gi },
   { kind: 'entropy', pattern: /[A-Za-z0-9_+/=-]{16,}/g,
-    accept: value => entropy(value) >= 3.7 && /[A-Za-z]/.test(value) && /[\d_+/=-]/.test(value) },
+    accept: value => entropy(value) >= 3.7 },
 ]
 
 export function detect(text: string, policy: Policy): Finding[] {
