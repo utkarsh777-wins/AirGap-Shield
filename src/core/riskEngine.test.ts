@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { detect, entropy } from './riskEngine'
+import { kinds, parseCustomPolicy, presets } from './policy'
+
+const all = { enabled: kinds }
+describe('OCR region detectors', () => {
+  it.each([
+    ['aadhaar', 'ID 2345 6789 0123', '2345 6789 0123'], ['aadhaar', '234567890123', '234567890123'],
+    ['pan', 'PAN ABCDE1234F', 'ABCDE1234F'], ['upi', 'pay demo.42@okaxis', 'demo.42@okaxis'],
+    ['otp', 'OTP: 0042', '0042'], ['otp', 'Your code is 129945', '129945'],
+    ['otp', 'verify with 54321', '54321'], ['otp', '129945 is your OTP', '129945'],
+    ['ipv4', 'server 192.168.0.1', '192.168.0.1'], ['ipv6', '[2001:db8::12]', '2001:db8::12'],
+    ['ipv6', 'host ::1', '::1'], ['ipv6', 'host 2001:db8:0:0:0:0:0:1', '2001:db8:0:0:0:0:0:1'],
+    ['discord', 'Lobby#1234', 'Lobby#1234'], ['email', 'mail player@example.test', 'player@example.test'],
+    ['jwt', 'eyJdemo.eyJpayload.signed', 'eyJdemo.eyJpayload.signed'],
+    ['api-key', 'sk-demo12345678', 'sk-demo12345678'], ['api-key', 'ghp_demo12345678', 'ghp_demo12345678'],
+    ['api-key', 'AIzaDemo12345678', 'AIzaDemo12345678'], ['api-key', 'AKIA0000000000000000', 'AKIA0000000000000000'],
+    ['env', 'DB_PASSWORD="demo-value"', 'demo-value'], ['entropy', 'a1B2c3D4e5F6g7H8', 'a1B2c3D4e5F6g7H8'],
+    ['phone', '+91 98765 43210', '+91 98765 43210'], ['dob', 'DOB: 31/07/2000', '31/07/2000'],
+  ])('classifies %s in %s', (kind, text, value) => {
+    const found = detect(text, all)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ kind, value })
+    expect(text.slice(found[0].start, found[0].end)).toBe(value)
+  })
+  it.each(['score 12345', 'at 12:34:56', 'OTP 1234567', 'code 2024-09-01', 'score 1234 vs 5678',
+    'net 300.1.2.3', '00:11:22', 'aaaaaaaaaaaaaaaaaa', 'short42', '1234567890123',
+    'ordinarylongenglishword', 'build 2025/10/01'])('ignores %s', text => expect(detect(text, all)).toEqual([]))
+  it('applies presets, match precedence and exact value overrides', () => {
+    const text = 'OTP 1234 OTP 1235 API_KEY=sk-demo12345678'
+    expect(detect(text, { ...presets.gamer, whitelist: ['1234'] }).map(f => f.value)).toEqual(['1235'])
+    expect(detect(text, presets.developer).map(f => f.kind)).toEqual(['api-key'])
+    expect(detect(text, { ...presets.developer, whitelist: ['sk-demo12345678'] })).toEqual([])
+    expect(detect(text, presets['id-card'])).toEqual([])
+  })
+  it('calculates Shannon entropy in bits per symbol', () => {
+    expect(entropy('aabb')).toBe(1)
+    expect(entropy('')).toBe(0)
+  })
+  it('stays below 5ms per representative OCR region at the 95th percentile', () => {
+    const sample = 'Server 192.168.0.1, OTP 123456, owner demo@example.test. '.repeat(4)
+    detect(sample, all)
+    const times = Array.from({ length: 200 }, () => {
+      const start = performance.now()
+      detect(sample, all)
+      return performance.now() - start
+    }).sort((a, b) => a - b)
+    expect(times[189]).toBeLessThan(5)
+  })
+})
+it('loads a custom JSON policy', () => {
+  expect(parseCustomPolicy('{"enabled":["otp"],"whitelist":["1234"]}').whitelist).toEqual(['1234'])
+})
+it.each(['null', '{}', '{"enabled":["typo"]}', '{"enabled":["otp","otp"]}', '{"enabled":[],"whitelist":[1]}',
+  '{"enabled":[],"extra":true}'])('rejects invalid policy %s', json => expect(() => parseCustomPolicy(json)).toThrow())
