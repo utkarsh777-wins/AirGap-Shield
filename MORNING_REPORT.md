@@ -11,7 +11,7 @@ The offline PWA is ready for review. Mock mode demonstrates automatic detection 
 | M3 | Timestamped circular buffer, frame cleanup and box tracking | `73fed52` | 53 |
 | M4 | Typed worker, mock perception, PaddleOCR and MediaPipe adapter stubs | `c963c05` | 60 |
 | M5 | Responsive canvas studio, capture sources, masks, manual zones, buffer and telemetry | `c1dbdfe` | 61 |
-| M6 | Final verification and morning handoff | See handoff revision below | 61 |
+| M6 | Final verification and morning handoff | `f85b45d` | 61 |
 
 ## Verification
 
