@@ -6,6 +6,8 @@ export interface Policy extends Partial<Record<RuleList, readonly string[]>> {
   entropyThreshold?: number
   confidenceThreshold?: number
 }
+// The policy the redactor is currently enforcing (preset or imported JSON).
+export type ActivePolicy = Policy
 
 export const presets = {
   gaming: { enabled: ['otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token'] },

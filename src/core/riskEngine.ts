@@ -19,9 +19,12 @@ export function entropy(value: string): number {
   return bits
 }
 
-function validCard(value: string) {
+// Luhn (mod 10) checksum used by every major payment card network. Random
+// 13–19 digit runs, timestamps and phone numbers are rejected here before they
+// can reach the redactor.
+export function luhn(value: string): boolean {
   const digits = value.replace(/\D/g, '')
-  if (/^(\d)\1+$/.test(digits)) return false
+  if (digits.length < 12 || /^(\d)\1+$/.test(digits)) return false
   let sum = 0
   for (let i = 0; i < digits.length; i++) {
     let n = Number(digits[digits.length - 1 - i])
@@ -31,14 +34,41 @@ function validCard(value: string) {
   return sum % 10 === 0
 }
 
+// Verhoeff dihedral D5 checksum used by UIDAI Aadhaar numbers. The final digit
+// is a check digit, so arbitrary 12-digit runs no longer false-positive.
+const verhoeffD = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6], [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4], [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+] as const
+const verhoeffP = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2], [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+] as const
+
+export function verhoeff(value: string): boolean {
+  const digits = value.replace(/\D/g, '')
+  if (digits.length !== 12 || /^(\d)\1+$/.test(digits)) return false
+  let checksum = 0
+  for (let i = 0; i < digits.length; i++) {
+    checksum = verhoeffD[checksum][verhoeffP[i % 8][Number(digits[digits.length - 1 - i])]]
+  }
+  return checksum === 0
+}
+
 const rules: Rule[] = [
-  { kind: 'credit-card', pattern: /(?<!\d[ -]?)(?:\d[ -]?){12,18}\d(?![ -]?\d)/g, accept: validCard },
+  { kind: 'credit-card', pattern: /(?<!\d[ -]?)(?:\d[ -]?){12,18}\d(?![ -]?\d)/g, accept: luhn },
   { kind: 'call-banner', pattern: /\b(?:incoming (?:phone |video |voice )?call|calling you|caller id)\b/gi },
   { kind: 'discord-token', pattern: /\b(?:mfa\.[\w-]{30,}|[\w-]{23,28}\.[\w-]{6}\.[\w-]{24,})\b/g },
   { kind: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g },
   { kind: 'api-key', pattern: /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b|(?:sk-|ghp_|AIza)[A-Za-z0-9_-]{8,})/g },
   { kind: 'env', pattern: /\b[A-Z_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_0-9]*\s*=\s*["']?(?<value>[^\s"'#]+)/gi },
-  { kind: 'aadhaar', pattern: /(?<!\d)\b\d{4} ?\d{4} ?\d{4}\b(?!\d)/g },
+  // AADHAAR_VERHOEFF: only UIDAI-checksum-valid 12-digit candidates are masked.
+  { kind: 'aadhaar', pattern: /(?<!\d)\b\d{4} ?\d{4} ?\d{4}\b(?!\d)/g, accept: verhoeff },
   { kind: 'pan', pattern: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
   { kind: 'otp', pattern: /\b(?:otp|code|verify|passcode|verification(?:\s+code)?)\b(?:\s+(?:is|with|using|code)){0,2}[\s:#=-]{0,8}(?<value>\d{4,6})\b(?![:./-]\d)/gi },
   { kind: 'otp', pattern: /\b(?<!\d[:./-])(?<value>\d{4,6})\s+(?:is\s+)?(?:your\s+)?(?:otp|verification code|passcode)\b/gi },

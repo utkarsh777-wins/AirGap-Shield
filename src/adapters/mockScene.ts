@@ -18,7 +18,7 @@ export function demoFields(state: DemoState): DemoField[] {
         field('dev-jwt', 'SESSION TOKEN', 'eyJdemo.eyJuser.demo', 382)]
       break
     case 'studio':
-      fields = [field('id-number', 'AADHAAR NUMBER', '2345 6789 0123', 180),
+      fields = [field('id-number', 'AADHAAR NUMBER', '2345 6789 0124', 180),
         field('id-pan', 'PAN NUMBER', 'ABCDE1234F', 281),
         field('id-dob', 'DATE OF BIRTH', 'DOB 14/06/2000', 382)]
       break
