@@ -10,6 +10,7 @@ import { PolicyControls, downloadJson } from './PolicyControls'
 import { RegionDrawer } from './RegionDrawer'
 import { useMonitor } from './useMonitor'
 import { useSource } from './useSource'
+import { RouteSwitch } from './RouteSwitch'
 import { icons as I } from './icons'
 
 const modeChoices = [
@@ -181,25 +182,36 @@ export function Studio() {
 
   const openBroadcast = () => {
     if (broadcast.current && !broadcast.current.closed) { broadcast.current.focus(); return }
-    const win = window.open('', 'airgap-broadcast', 'popup=yes,width=1024,height=620')
+    const win = window.open('/output', 'airgap-broadcast', 'popup=yes,width=1024,height=620')
     if (!win) { setToast('Allow pop-ups to open the Broadcast Output window.'); return }
-    win.document.title = 'AirGap Shield · Broadcast Output'
-    win.document.body.style.cssText = 'margin:0;background:#090b0e;display:grid;place-items:center;height:100vh;overflow:hidden'
-    const stage = win.document.createElement('canvas')
-    stage.width = WIDTH
-    stage.height = HEIGHT
-    stage.setAttribute('aria-label', 'AirGap Shield broadcast output')
-    stage.style.cssText = 'display:block;width:100vw;height:56.25vw;max-width:177.78vh;max-height:100vh;background:#090b0e'
-    win.document.body.replaceChildren(stage)
-    projector.current = stage
     broadcast.current = win
-    setBroadcasting(true)
+    let attached = false
+    let attempts = 0
+    const attach = () => {
+      if (attached || win.closed || attempts++ > 100) return
+      const stage = win.document.querySelector<HTMLCanvasElement>('canvas[data-airgap-output]')
+      if (!stage) { window.setTimeout(attach, 120); return }
+      attached = true
+      stage.width = WIDTH
+      stage.height = HEIGHT
+      projector.current = stage
+      setBroadcasting(true)
+      win.postMessage({ type: 'airgap-output-live' }, window.location.origin)
+      setToast('Broadcast Output is live in the new window.')
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== win) return
+      if ((event.data as { type?: string } | null)?.type === 'airgap-output-ready') attach()
+    }
+    window.addEventListener('message', onMessage)
     win.addEventListener('beforeunload', () => {
-      if (projector.current === stage) projector.current = null
+      window.removeEventListener('message', onMessage)
+      if (projector.current === null) return
+      projector.current = null
       broadcast.current = null
       setBroadcasting(false)
     })
-    setToast('Broadcast Output is live in the new window.')
+    attach()
   }
 
   const downloadAudit = () => downloadJson('airgap-audit-log.json', audit)
@@ -211,6 +223,7 @@ export function Studio() {
         <span className="brand-mark"><I.Shield/></span>
         <span className="brand-title">AirGap <b>Shield</b></span>
         <LocalStatus/>
+        <RouteSwitch active="studio"/>
       </div>
       <div className="header-center">
         <div className="source-switch" role="group" aria-label="Input source">

@@ -17,6 +17,10 @@ export function redactionToken(category: RedactionCategory): string {
   return '[REDACTED_' + tokenNames[category] + ']'
 }
 
+export function isRedactionCategory(value: string): value is RedactionCategory {
+  return Object.hasOwn(tokenNames, value)
+}
+
 export interface TextDetection {
   category: RedactionCategory
   start: number
