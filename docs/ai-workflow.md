@@ -74,3 +74,17 @@ The final Workbox build has 28 manifest entries covering 25 unique files. All si
 
 For physical acceptance, run `npm run build` then `npm run preview -- --host 127.0.0.1 --port 4173 --strictPort`. Open http://127.0.0.1:4173/studio in Chrome, choose Work and Webcam, grant camera permission, and wait for both adapters. Open Broadcast Output from the studio and select that Chrome pop-out in OBS Window Capture. Keep the studio open. Verify live preview responsiveness, output buffering, a manual solid mask, face detection and a disposable printed credential. After the service worker is ready, disconnect networking and reload /studio and /agent. Confirm local inference and an uploaded screenshot still work. The output canvas is 960×540. A separately opened /output page waits for its studio opener.
 
+## Live capture and form redaction · 2026-12-01
+
+Live Studio starts in Work with an idle 16:9 launch stage and explicit webcam and screen controls. Both sources pass unmirrored, aspect-preserving frames to the worker and renderer. Work and Gaming start with face masking disabled in the studio. Agent Guard's initial Work policy includes faces. Agent Guard starts with empty inputs. Its optional test case submits a generated image to the same OCR path as uploads.
+
+OCR now scans from larger source snapshots, uses lower DBNet thresholds and padded recognition crops, and releases ONNX tensors after inference. The worker detects labeled form values within text lines and associates standalone labels with nearby OCR boxes on the right or below. Masks extend beyond detector geometry to cover letter edges. Vision Overlay shows the raw box geometry and can run face observations with face masking disabled. Recognized text stays in the worker.
+
+The studio tracks geometry per category, expands masks immediately and eases inward edges. Tracks hold for 1.2 seconds and can bridge an in-flight scan. New regions update the mask counter, toast and audit drawer. The delayed output can apply a later scan to a queued frame when inference finishes within the buffer. The local preview follows the current source. OCR latency can exceed the one-second buffer, so use manual solid zones for areas that require continuous coverage.
+
+`npx tsc --noEmit`, 97 Vitest tests across eight files, and the production build passed. Workbox precaches 24 entries totaling 49,307.39 KiB (48.15 MiB, down from 75.56 MiB). Chrome's Cache Storage contained just the canonical `/ort/` WASM file and its loader.
+
+Headless Chrome checked `/`, `/studio`, `/agent` and `/output` at 1440 px and 390 px with the Vercel isolation headers. Both passes had zero horizontal overflow, overlapping studio header controls, console errors, failed requests or external HTTP requests. Generated webcam and screen streams ran through the real OCR and face adapters. The checks covered credentials, a small `.env` value, labeled form values, raw face boxes with masks disabled, solid mask coverage, reveal and re-lock, source track release, and masked pixels in the delayed output pop-out. Offline Agent Guard detected both the test case's Aadhaar and a face in an uploaded portrait. Clipboard and drop inputs were also exercised. The portrait was the public-domain [scikit-image astronaut fixture](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+
+Initial webcam fixture scans took about 2.8–2.9 seconds in headless Chrome. Hardware capture quality, the native picker, and OBS Window Capture timing remain physical acceptance checks.
+

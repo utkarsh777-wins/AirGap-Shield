@@ -3,6 +3,23 @@ import { detect, entropy, luhn, verhoeff } from './riskEngine'
 import { kinds, parseCustomPolicy, presets } from './policy'
 
 const all = { enabled: kinds }
+
+it.each([
+  ['Student Name: Anika Sharma', 'name', 'Anika Sharma'],
+  ['Name Arjun Mehta', 'name', 'Arjun Mehta'],
+  ['Registration number: STU-17', 'id-number', 'STU-17'],
+  ['Reg. No. G2026', 'id-number', 'G2026'],
+  ['Roll No: 045', 'id-number', '045'],
+  ['ID No. R-42', 'id-number', 'R-42'],
+  ['D.O.B.: 12 Mar 2001', 'dob', '12 Mar 2001'],
+  ['Address: 12 Park Road, Unit B', 'address', '12 Park Road, Unit B'],
+  ['Phone: (202) 555-0107', 'phone', '(202) 555-0107'],
+])('detects only the form value in %s', (text, kind, value) => {
+  const start = text.indexOf(value)
+  expect(detect(text, presets.work)).toEqual([{ kind, value, start, end: start + value.length }])
+  expect(detect(text, presets.gaming)).toEqual([])
+})
+
 describe('OCR region detectors', () => {
   it.each([
     ['aadhaar', 'ID 2345 6789 0124', '2345 6789 0124'], ['aadhaar', '234567890124', '234567890124'],
@@ -44,8 +61,8 @@ describe('OCR region detectors', () => {
   it('applies presets, match precedence and exact value overrides', () => {
     const text = 'OTP 1234 OTP 1235 API_KEY=sk-demo12345678'
     expect(detect(text, { ...presets.gaming, whitelist: ['1234'] }).map(f => f.value)).toEqual(['1235'])
-    expect(detect(text, presets.work).map(f => f.kind)).toEqual(['api-key'])
-    expect(detect(text, { ...presets.work, whitelist: ['sk-demo12345678'] })).toEqual([])
+    expect(detect(text, presets.work).map(f => f.kind)).toEqual(['otp', 'otp', 'api-key'])
+    expect(detect(text, { ...presets.work, whitelist: ['sk-demo12345678'] }).map(f => f.kind)).toEqual(['otp', 'otp'])
     expect(detect(text, presets.gaming).map(f => f.kind)).toEqual(['otp', 'otp'])
   })
   it('applies case-insensitive custom blacklists and whitelists', () => {

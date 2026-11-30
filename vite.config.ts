@@ -5,6 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 export default defineConfig({
   worker: { format: 'es' },
   plugins: [react(), VitePWA({
+    includeManifestIcons: false,
     registerType: 'autoUpdate',
     manifest: {
       name: 'AirGap Shield', short_name: 'AirGap Shield',
@@ -15,6 +16,7 @@ export default defineConfig({
       })),
     },
     workbox: {
+      globIgnores: ['assets/ort-*.wasm'],
       maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
       globPatterns: ['**/*.{html,js,mjs,css,woff2,png,svg,webmanifest,onnx,wasm,task,bin,tflite,txt}'],
     },

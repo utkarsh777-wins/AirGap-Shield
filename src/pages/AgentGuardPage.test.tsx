@@ -7,12 +7,13 @@ it('renders the Agent Guard input, sanitized output and payload inspector', () =
   const shell = renderToStaticMarkup(<AgentGuardPage/>)
   const text = shell.replace(/<[^>]+>/g, ' ')
   expect(text).toContain('Agent Guard')
-  expect(text).toContain('Sample ID screenshot')
+  expect(text).toContain('Load Test Case')
   expect(text).toContain('Sanitized output')
   expect(text).toContain('Outbound payload')
-  expect(text).toContain('Test Payload with Gemini')
-  expect(text).toContain('[REDACTED_AADHAAR]')
-  expect(shell).toContain('Fallback: Rules/Demo')
+  expect(text).toContain('Validate Payload Locally')
+  expect(text).toContain('Ctrl+V')
+  expect(shell).toContain('&quot;face&quot;')
+  expect(shell).toContain('Vision unavailable')
 })
 
 it('renders a clean borderless output stage', () => {

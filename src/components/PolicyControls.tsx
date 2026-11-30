@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { parseCustomPolicy, type Policy, type Preset, type RiskKind, type RuleList } from '../core/policy'
+import { kinds, parseCustomPolicy, type Policy, type Preset, type RiskKind, type RuleList } from '../core/policy'
+import type { Region } from '../core/boxTracker'
 import { labels } from '../store/session'
 import { icons as I } from './icons'
 
@@ -14,11 +15,11 @@ export function downloadJson(filename: string, value: unknown) {
 
 const categories: [string, RiskKind[]][] = [
   ['OTPs', ['otp']], ['IP addresses', ['ipv4', 'ipv6']], ['API keys & secrets', ['api-key', 'jwt', 'env', 'entropy']],
-  ['IDs & cards', ['aadhaar', 'pan', 'upi', 'credit-card', 'dob']], ['Phone & call banners', ['phone', 'call-banner']],
+  ['IDs & cards', ['aadhaar', 'pan', 'upi', 'credit-card', 'dob', 'name', 'id-number', 'address']], ['Phone & call banners', ['phone', 'call-banner']],
   ['Faces', ['face']], ['NSFW / sensitive', ['nsfw-sensitive']], ['Email & Discord', ['email', 'discord', 'discord-token']],
 ]
 
-function RuleEditor({ side, studio, policy, change }: { side: 'blacklist' | 'whitelist'; studio: boolean; policy: Policy; change: (p: Policy) => void }) {
+function RuleEditor({ side, studio, policy, change, revealed = [], lock }: { side: 'blacklist' | 'whitelist'; studio: boolean; policy: Policy; change: (p: Policy) => void; revealed?: Region[]; lock?: (region: Region) => void }) {
   const [value, setValue] = useState('')
   const [regex, setRegex] = useState(false)
   const [error, setError] = useState('')
@@ -41,7 +42,10 @@ function RuleEditor({ side, studio, policy, change }: { side: 'blacklist' | 'whi
   }
   return <section className="rule-editor">
     <div className="rule-title"><h3>{auto ? <I.EyeOff/> : <I.Eye/>}{title}</h3><span className={auto ? 'rule-type redact' : 'rule-type allow'}>{auto ? 'Auto-blur' : 'Never blur'}</span></div>
-    <div className="chips">{([side, regexKey] as RuleList[]).flatMap(list => (policy[list] ?? []).map(value =>
+    <div className="chips">
+      {auto && kinds.map(kind => <button className="chip category-chip" key={kind} aria-pressed={policy.enabled.includes(kind)} onClick={() => change({ ...policy, enabled: policy.enabled.includes(kind) ? policy.enabled.filter(k => k !== kind) : [...policy.enabled, kind] })}>{labels[kind] ?? kind}</button>)}
+      {!auto && revealed.map(region => <button className="chip" key={region.id} onClick={() => lock?.(region)} aria-label={'Lock revealed ' + (labels[region.label] ?? region.label)}>{labels[region.label] ?? region.label} · revealed<I.X/></button>)}
+      {([side, regexKey] as RuleList[]).flatMap(list => (policy[list] ?? []).map(value =>
       <span className="chip" key={list + value}><code>{list === regexKey ? '/' + value + '/' : value}</code>
         <button aria-label={'Remove ' + value + ' from ' + title} onClick={() => change({ ...policy, [list]: policy[list]?.filter(v => v !== value) })}><I.X/></button></span>))}</div>
     <form onSubmit={add}><div className="rule-input">
@@ -63,8 +67,9 @@ interface Props {
   intensity: number; setIntensity: (value: number) => void
   interval: number; setInterval: (value: number) => void
   delay: number; setDelay: (value: number) => void
+  revealed?: Region[]; lock?: (region: Region) => void
 }
-export function PolicyControls({ preset, policy, change, intensity, setIntensity, interval, setInterval, delay, setDelay }: Props) {
+export function PolicyControls({ preset, policy, change, intensity, setIntensity, interval, setInterval, delay, setDelay, revealed, lock }: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
   const studio = preset === 'studio'
@@ -76,7 +81,7 @@ export function PolicyControls({ preset, policy, change, intensity, setIntensity
     {studio && <div className="rail-section advanced">
       <h3><I.SlidersHorizontal/>Processing</h3>
       <Slider label="Blur intensity" value={intensity} unit="%" min={1} max={100} step={1} change={setIntensity}/>
-      <Slider label="Scan interval" value={interval} unit=" ms" min={80} max={400} step={10} change={setInterval}/>
+      <Slider label="Scan interval" value={interval} unit=" ms" min={100} max={1500} step={50} change={setInterval}/>
       <Slider label="Broadcast delay" value={delay} unit=" ms" min={0} max={1500} step={50} change={setDelay}/>
       <Slider label="Entropy threshold" value={policy.entropyThreshold ?? 3.7} min={0} max={8} step={0.1} change={n => change({ ...policy, entropyThreshold: n })}/>
       <Slider label="Minimum confidence" value={Math.round((policy.confidenceThreshold ?? 0) * 100)} unit="%" min={0} max={100} step={1} change={n => change({ ...policy, confidenceThreshold: n / 100 })}/>
@@ -86,7 +91,7 @@ export function PolicyControls({ preset, policy, change, intensity, setIntensity
         </div>)}</details>
     </div>}
     <div className="rail-section rules"><RuleEditor side="blacklist" studio={studio} policy={policy} change={change}/>
-      <RuleEditor side="whitelist" studio={studio} policy={policy} change={change}/></div>
+      <RuleEditor side="whitelist" studio={studio} policy={policy} change={change} revealed={revealed} lock={lock}/></div>
     {studio && <div className="rail-section"><h3><I.ListFilter/>Policy JSON</h3><div className="file-actions">
       <button onClick={() => file.current?.click()}><I.Upload/>Import</button><button onClick={() => downloadJson('airgap-policy.json', policy)}><I.Download/>Export</button></div>
       <input ref={file} hidden aria-label="Import policy JSON" type="file" accept=".json,application/json" onChange={async e => {

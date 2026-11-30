@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Source } from '../store/session'
 
 export function useSource() {
-  const [source, setSource] = useState<Source>('mock')
+  const [source, setSource] = useState<Source>('idle')
   const [video, setVideo] = useState<HTMLVideoElement | null>(null)
   const [notice, setNotice] = useState('')
   const current = useRef(0)
@@ -22,7 +22,7 @@ export function useSource() {
     const id = ++current.current
     release()
     setVideo(null); setSource(next); setNotice('')
-    if (next === 'mock') return
+    if (next === 'idle') return
     try {
       const media = navigator.mediaDevices
       if (!media || (next === 'screen' && !media.getDisplayMedia)) throw new Error('This browser does not support the selected capture source on this origin.')
@@ -35,14 +35,14 @@ export function useSource() {
       playerRef.current = player
       player.muted = true; player.playsInline = true; player.srcObject = captured
       captured.getVideoTracks()[0].onended = () => {
-        if (id === current.current) { void select('mock'); setNotice('Capture ended. Mock demo resumed.') }
+        if (id === current.current) { void select('idle'); setNotice('Capture ended. Choose a source to start again.') }
       }
       await player.play()
       if (id === current.current) setVideo(player)
     } catch (err) {
       if (id !== current.current) return
-      release(); setSource('mock')
-      setNotice((err instanceof Error ? err.message : 'Capture unavailable.') + ' Mock demo resumed.')
+      release(); setSource('idle')
+      setNotice((err instanceof Error ? err.message : 'Capture unavailable.'))
     }
   }
   return { source, video, notice, select }

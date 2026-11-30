@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import type { Rect, Region } from '../core/boxTracker'
 import type { Settings, Style, Telemetry } from '../store/session'
-import { WIDTH, HEIGHT } from '../adapters/mockScene'
+import { WIDTH, HEIGHT } from '../core/frame'
 import { icons as I } from './icons'
 
 interface Props {
@@ -9,13 +9,17 @@ interface Props {
   settings: Settings
   telemetry: Telemetry
   state: string
-  regions: readonly Region[]
+  regions: RefObject<Region[]>
   toggle: (region: Region) => void
   addZone: (zone: Rect) => void
   onStyle: (style: Style) => void
   onBuffer: () => void
   onClearZones: () => void
   onCopyFrame: () => void
+  idle: boolean
+  onStart: (source: 'webcam' | 'screen') => void
+  onStop: () => void
+  onOverlay: () => void
 }
 
 interface Point { x: number; y: number }
@@ -30,7 +34,7 @@ function rect(a: Point, b: Point): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }
 }
 
-export function Monitor({ canvas, settings, telemetry, state, regions, toggle, addZone, onStyle, onBuffer, onClearZones, onCopyFrame }: Props) {
+export function Monitor({ canvas, settings, telemetry, state, regions, toggle, addZone, onStyle, onBuffer, onClearZones, onCopyFrame, idle, onStart, onStop, onOverlay }: Props) {
   const [expanded, setExpanded] = useState(false)
   const [draft, setDraft] = useState<Rect | null>(null)
   const [hint, setHint] = useState('')
@@ -69,7 +73,7 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
     setDraft(null)
     const bounds = e.currentTarget.getBoundingClientRect()
     if (Math.max(selection.w * bounds.width, selection.h * bounds.height) < 6) {
-      const hit = [...regions].reverse().find(region =>
+      const hit = [...regions.current].reverse().find(region =>
         end.x >= region.x && end.x <= region.x + region.w && end.y >= region.y && end.y <= region.y + region.h)
       if (hit) toggleBox(hit)
     } else if (selection.w * bounds.width >= 3 && selection.h * bounds.height >= 3) {
@@ -79,11 +83,11 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
   }
 
   return <div className="stage">
-    <section className={'stage-shell' + (expanded ? ' expanded' : '')}>
+    <section className={'stage-shell' + (idle ? ' idle' : '') + (expanded ? ' expanded' : '')}>
       <div className="stage-frame">
         <div className="viewport"
           onPointerDown={e => {
-            if (!e.isPrimary || e.button !== 0 || state) return
+            if (!e.isPrimary || e.button !== 0 || state || e.target !== canvas.current) return
             e.currentTarget.setPointerCapture(e.pointerId)
             drag.current = { point: point(e), id: e.pointerId }
           }}
@@ -92,14 +96,20 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
           onPointerCancel={() => { drag.current = null; setDraft(null) }}>
           <canvas width={WIDTH} height={HEIGHT} ref={canvas}
             aria-label="Local redaction preview. Tap a mask to toggle it or drag to lock an area."/>
-          <span className={'live-pill' + (state ? ' standby' : '')}><i/>{state ? 'STANDBY' : 'LIVE'}</span>
+          <span className={'live-pill' + (state ? ' standby' : '') + (telemetry.scanning ? ' scanning' : '')}><i/>{telemetry.scanning ? 'SCANNING' : state ? 'STANDBY' : 'LIVE'}</span>
           <div className="stage-actions">
+            {!idle && <button className="icon-button" aria-label="Stop capture" title="Stop capture" onClick={onStop}><I.Square/></button>}
             <button className="icon-button" aria-label={expanded ? 'Collapse monitor' : 'Expand monitor'}
               onClick={() => setExpanded(!expanded)}>{expanded ? <I.Shrink/> : <I.Expand/>}</button>
           </div>
           {hint && <span className="stage-hint" role="status">{hint}</span>}
-          {state && <div role="status" className="loading">{state}</div>}
-          {!state && regions.filter(region => settings.revealed.has(region.id)).map(region =>
+          {idle ? <div className="launch-state">
+            <I.Shield/><h1>Choose what to protect</h1>
+            <div><button onClick={() => onStart('webcam')}><I.Camera/>Start Webcam</button>
+              <button onClick={() => onStart('screen')}><I.Monitor/>Share Screen</button></div>
+            <small>Tab + Enter to start · Drag to mask · Tap a mask to reveal</small>
+          </div> : state && <div role="status" className="loading">{state}</div>}
+          {!state && telemetry.regions.filter(region => settings.revealed.has(region.id)).map(region =>
             <span key={region.id} className="revealed-tag"
               style={{ left: Math.min(region.x * 100, 62) + '%', top: Math.min((region.y + region.h) * 100, 94) + '%' }}>
               Unblurred · tap to re-lock
@@ -113,6 +123,7 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
                 onClick={() => onStyle(value)}><Icon/><span>{label}</span></button>)}
           </div>
           <span className="dock-divider"/>
+          <button className="dock-btn" aria-pressed={settings.overlay} onClick={onOverlay}><I.Scan/><span>Vision Overlay</span></button>
           <button className="dock-btn" role="switch" aria-checked={settings.delay > 0}
             aria-label="1-second broadcast buffer" onClick={onBuffer}><I.Layers/><span>1s Buffer</span></button>
           <span className="dock-divider"/>

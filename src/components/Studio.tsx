@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { Rect, Region } from '../core/boxTracker'
 import type { AuditAction, AuditEntry } from '../core/audit'
 import { auditEntry } from '../core/audit'
-import { presets, type Policy, type Preset } from '../core/policy'
+import { studioPolicy, type Policy, type Preset } from '../core/policy'
 import type { Settings, Source, Style } from '../store/session'
-import { WIDTH, HEIGHT } from '../adapters/mockScene'
+import { WIDTH, HEIGHT } from '../core/frame'
 import { Monitor } from './Monitor'
 import { PolicyControls, downloadJson } from './PolicyControls'
 import { RegionDrawer } from './RegionDrawer'
@@ -15,14 +15,13 @@ import { icons as I } from './icons'
 
 const modeChoices = [
   { value: 'gaming', label: 'Gaming', icon: I.Gamepad2, blurb: 'Masks OTPs, IP addresses and player identifiers while leaving scores, timers and HUD readouts alone.' },
-  { value: 'work', label: 'Work', icon: I.Briefcase, blurb: 'Masks credentials, identity documents, payment data, call banners, faces and sensitive overlays.' },
+  { value: 'work', label: 'Work', icon: I.Briefcase, blurb: 'Masks credentials, identity fields, payment data and call banners. Enable Faces when needed.' },
   { value: 'studio', label: 'Content Studio', icon: I.SlidersHorizontal, blurb: 'Full manual control: every category, threshold, regex rule and policy file is editable.' },
 ] as const
 
 const sourceChoices = [
   { value: 'webcam', label: 'Webcam', icon: I.Camera },
   { value: 'screen', label: 'Screen Capture', icon: I.Monitor },
-  { value: 'mock', label: 'Demo Feed', icon: I.PlaySquare },
 ] as const
 
 function LocalStatus() {
@@ -43,22 +42,23 @@ function LocalStatus() {
   }, [])
   return <span className={'status-pill' + (offline ? ' offline' : '')}
     title={cached ? 'App shell cached for offline use' : 'Registering the offline cache'}>
-    {offline ? <I.WifiOff/> : <I.Shield/>}{offline ? 'Offline' : 'Offline Ready'}
+    {offline ? <I.WifiOff/> : <I.Shield/>}{offline ? 'Offline' : cached ? 'Offline Ready' : 'Local'}
   </span>
 }
 
 export function Studio() {
   const capture = useSource()
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [mode, setMode] = useState<Preset>('gaming')
-  const [policy, setPolicy] = useState<Policy>({ ...presets.gaming })
+  const [mode, setMode] = useState<Preset>('work')
+  const [policy, setPolicy] = useState(() => studioPolicy('work'))
   const [style, setStyle] = useState<Style>('blur')
   const [delay, setDelay] = useState(1000)
   const [intensity, setIntensity] = useState(42)
-  const [interval, setInterval] = useState(180)
+  const [interval, setInterval] = useState(500)
   const [zones, setZones] = useState<Region[]>([])
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
-  const [popupUntil, setPopupUntil] = useState(0)
+  const [overlay, setOverlay] = useState(false)
+  const [caught, setCaught] = useState(0)
   const [audit, setAudit] = useState<AuditEntry[]>([])
   const [toast, setToast] = useState('')
   const [broadcasting, setBroadcasting] = useState(false)
@@ -67,8 +67,8 @@ export function Studio() {
   const policyRef = useRef(policy)
   const broadcast = useRef<Window | null>(null)
 
-  const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, popupUntil }
-  const { stats, state, output, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
+  const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, overlay }
+  const { stats, state, visible, output, outputReady, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
 
   const appendAudit = (action: AuditAction, label: string, nextMode: Preset = mode, nextSource: Source = capture.source) =>
     setAudit(previous => [...previous, auditEntry(action, label, nextMode, nextSource)].slice(-200))
@@ -77,7 +77,6 @@ export function Studio() {
   useEffect(() => {
     setZones([])
     setRevealed(new Set())
-    setPopupUntil(0)
     seen.current.clear()
     if (lastSource.current !== capture.source) {
       lastSource.current = capture.source
@@ -89,30 +88,38 @@ export function Studio() {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(''), 4200)
     return () => window.clearTimeout(timer)
-  }, [toast])
-
-  useEffect(() => {
-    if (!popupUntil) return
-    const timer = window.setTimeout(() => setPopupUntil(0), Math.max(0, popupUntil - performance.now()))
-    return () => window.clearTimeout(timer)
-  }, [popupUntil])
+  }, [toast, caught])
 
   useEffect(() => {
     const detectable = stats.regions.filter(region => region.label !== 'manual')
     const fresh = detectable.filter(region => !seen.current.has(region.id))
     seen.current = new Set(detectable.map(region => region.id))
     if (!fresh.length) return
+    setCaught(value => value + 1)
+    setToast(fresh.length + ' new region' + (fresh.length === 1 ? '' : 's') + ' protected.')
     setAudit(previous => [...previous, ...fresh.map(region => auditEntry('detected', region.label, mode, capture.source))].slice(-200))
-  }, [stats.regions, mode, capture.source])
+  }, [stats.regions])
 
   useEffect(() => () => {
     projector.current = null
     broadcast.current?.close()
   }, [projector])
 
+  useEffect(() => {
+    if (!broadcasting) return
+    const timer = window.setInterval(() => {
+      if (broadcast.current?.closed) {
+        projector.current = null
+        broadcast.current = null
+        setBroadcasting(false)
+      }
+    }, 300)
+    return () => window.clearInterval(timer)
+  }, [broadcasting, projector])
+
   const chooseMode = (next: Preset) => {
     if (next === mode) return
-    const nextPolicy = { ...presets[next] }
+    const nextPolicy = studioPolicy(next)
     setMode(next)
     policyRef.current = nextPolicy
     setPolicy(nextPolicy)
@@ -130,6 +137,7 @@ export function Studio() {
         .some(list => (next[list] ?? []).join('\u0000') !== (previous[list] ?? []).join('\u0000'))
     policyRef.current = next
     setPolicy(next)
+    setRevealed(new Set())
     if (structural) appendAudit('policy changed', 'session')
   }
 
@@ -137,7 +145,6 @@ export function Studio() {
     if (next === capture.source) return
     setZones([])
     setRevealed(new Set())
-    setPopupUntil(0)
     seen.current.clear()
     void capture.select(next)
   }
@@ -169,7 +176,7 @@ export function Studio() {
 
   const copySafeFrame = async () => {
     const frame = output.current
-    if (!frame) { setToast('The safe output is still starting.'); return }
+    if (!frame || !outputReady.current) { setToast('The safe output is still starting.'); return }
     try {
       const blob = await new Promise<Blob | null>(resolve => frame.toBlob(resolve, 'image/png'))
       if (!blob || !navigator.clipboard?.write) throw new Error('Clipboard images unavailable')
@@ -188,7 +195,11 @@ export function Studio() {
     let attached = false
     let attempts = 0
     const attach = () => {
-      if (attached || win.closed || attempts++ > 100) return
+      if (attached) return
+      if (win.closed || attempts++ > 100) {
+        window.removeEventListener('message', onMessage)
+        return
+      }
       const stage = win.document.querySelector<HTMLCanvasElement>('canvas[data-airgap-output]')
       if (!stage) { window.setTimeout(attach, 120); return }
       attached = true
@@ -196,29 +207,29 @@ export function Studio() {
       stage.height = HEIGHT
       projector.current = stage
       setBroadcasting(true)
+      window.removeEventListener('message', onMessage)
+      win.addEventListener('beforeunload', () => {
+        projector.current = null
+        broadcast.current = null
+        setBroadcasting(false)
+      }, { once: true })
       win.postMessage({ type: 'airgap-output-live' }, window.location.origin)
       setToast('Broadcast Output is live in the new window.')
     }
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== win) return
+      if (event.source !== win || event.origin !== window.location.origin) return
       if ((event.data as { type?: string } | null)?.type === 'airgap-output-ready') attach()
     }
     window.addEventListener('message', onMessage)
-    win.addEventListener('beforeunload', () => {
-      window.removeEventListener('message', onMessage)
-      if (projector.current === null) return
-      projector.current = null
-      broadcast.current = null
-      setBroadcasting(false)
-    })
     attach()
   }
 
   const downloadAudit = () => downloadJson('airgap-audit-log.json', audit)
   const activeMasks = stats.regions.filter(region => !revealed.has(region.id)).length
+  const visionStatus = aiActive ? 'On-Device AI Active' : capture.source === 'idle' ? 'Choose a source' : 'Vision starting / limited'
 
   return <>
-    <header className="topbar"><div className="top-inner">
+    <header className="topbar studio-topbar"><div className="top-inner">
       <div className="brand">
         <span className="brand-mark"><I.Shield/></span>
         <span className="brand-title">AirGap <b>Shield</b></span>
@@ -234,13 +245,13 @@ export function Studio() {
         </div>
       </div>
       <div className="header-right">
-        <span className={'ai-pill' + (aiActive ? ' active' : '')} title={aiNote}>
-          <I.BrainCircuit/>{aiActive ? 'On-Device AI Active' : 'Fallback: Rules/Demo'}
+        <span className={'ai-pill' + (aiActive ? ' active' : '')} title={aiNote} aria-label={visionStatus}>
+          <I.BrainCircuit/><span>{visionStatus}</span>
         </span>
         <div className="telemetry" aria-label="Live telemetry">
           <span><span className="telemetry-label">FPS</span><strong>{stats.fps}</strong></span>
           <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
-          <span className="masks-metric"><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
+          <span key={caught} className={'masks-metric' + (caught ? ' caught' : '')}><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
         </div>
         <button aria-label={broadcasting ? 'Output Live' : 'Broadcast Output'} className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
           <I.Radio/><span className="broadcast-label">{broadcasting ? 'Output Live' : 'Broadcast Output'}</span>
@@ -248,11 +259,12 @@ export function Studio() {
       </div>
     </div></header>
     <main className="workspace">
-      {(capture.notice || toast) && <div role="status" className="notice"><I.CircleHelp/>{capture.notice || toast}</div>}
+      {capture.notice && <div role="status" className="notice"><I.CircleHelp/>{capture.notice}</div>}
       <div className="studio-layout">
-        <Monitor canvas={canvas} settings={settings} telemetry={stats} state={state} regions={stats.regions}
+        <Monitor canvas={canvas} settings={settings} telemetry={stats} state={state} regions={visible}
           toggle={toggleRegion} addZone={addZone} onStyle={setStyle} onBuffer={toggleBuffer}
-          onClearZones={clearZones} onCopyFrame={() => void copySafeFrame()}/>
+          onClearZones={clearZones} onCopyFrame={() => void copySafeFrame()}
+          idle={capture.source === 'idle'} onStart={changeSource} onStop={() => changeSource('idle')} onOverlay={() => setOverlay(value => !value)}/>
         <aside className="rail" aria-label="Protection controls">
           <section className="rail-card">
             <div className="rail-section">
@@ -264,16 +276,13 @@ export function Studio() {
                   </button>)}
               </div>
               <p className="mode-blurb">{modeChoices.find(choice => choice.value === mode)?.blurb}</p>
-              {mode === 'gaming' && capture.source === 'mock' && <div className="file-actions">
-                <button onClick={() => setPopupUntil(performance.now() + 6000)}><I.BellRing/>{popupUntil ? 'Trigger OTP again' : 'Simulate OTP popup'}</button>
-              </div>}
             </div>
           </section>
           <section className="rail-card">
             <PolicyControls preset={mode} policy={policy} change={changePolicy}
               intensity={intensity} setIntensity={setIntensity}
               interval={interval} setInterval={setInterval}
-              delay={delay} setDelay={setDelay}/>
+              delay={delay} setDelay={setDelay} revealed={stats.regions.filter(r => revealed.has(r.id))} lock={toggleRegion}/>
           </section>
           <RegionDrawer regions={stats.regions} revealed={revealed} audit={audit}
             toggle={toggleRegion} download={downloadAudit}/>
@@ -281,5 +290,6 @@ export function Studio() {
       </div>
       <p className="workspace-foot"><I.Shield/>Frames stay on this device. Raw secrets never enter the audit log.</p>
     </main>
+    {toast && <div key={caught} role="status" className="studio-toast"><I.Shield/>{toast}</div>}
   </>
 }

@@ -1,13 +1,9 @@
-import type { Region } from './boxTracker'
-
 export interface SampleScreenshot {
   dataUrl: string
-  regions: Region[]
   text: string
 }
 
 interface Field {
-  id: string
   label: string
   value: string
   x: number
@@ -15,18 +11,16 @@ interface Field {
 }
 
 const fields: Field[] = [
-  { id: 'sample-aadhaar', label: 'AADHAAR NUMBER', value: '2345 6789 0124', x: 76, y: 176 },
-  { id: 'sample-pan', label: 'PAN NUMBER', value: 'ABCDE1234F', x: 76, y: 272 },
-  { id: 'sample-phone', label: 'PHONE', value: '+91 98765 43210', x: 76, y: 368 },
-  { id: 'sample-card', label: 'PAYMENT CARD', value: '4111 1111 1111 1111', x: 540, y: 176 },
-  { id: 'sample-api', label: 'API KEY', value: 'sk-demo4f8a2c9e', x: 540, y: 272 },
-  { id: 'sample-email', label: 'ACCOUNT EMAIL', value: 'pilot@example.test', x: 540, y: 368 },
+  { label: 'AADHAAR NUMBER', value: '2345 6789 0124', x: 76, y: 176 },
+  { label: 'PAN NUMBER', value: 'ABCDE1234F', x: 76, y: 272 },
+  { label: 'PHONE', value: '+91 98765 43210', x: 76, y: 368 },
+  { label: 'PAYMENT CARD', value: '4111 1111 1111 1111', x: 540, y: 176 },
+  { label: 'API KEY', value: 'sk-test4f8a2c9e', x: 540, y: 272 },
+  { label: 'ACCOUNT EMAIL', value: 'pilot@example.test', x: 540, y: 368 },
 ]
 
 /**
- * A deterministic, dependency-free credential screenshot used by the Agent
- * Guard sample button. Its boxes are the same normalized rectangles the mock
- * scene uses, so the redactor preview is accurate even before OCR weights load.
+ * Disposable test data for the Agent Guard image and text scan paths.
  */
 export function createSampleScreenshot(): SampleScreenshot {
   const canvas = document.createElement('canvas')
@@ -59,9 +53,8 @@ export function createSampleScreenshot(): SampleScreenshot {
   c.arc(866, 56, 4, 0, Math.PI * 2)
   c.fill()
   c.fillStyle = '#8b95a3'
-  c.fillText('live page', 882, 60)
+  c.fillText('test case', 882, 60)
 
-  const regions: Region[] = []
   for (const field of fields) {
     c.fillStyle = '#8b95a3'
     c.font = '600 11px ui-monospace, monospace'
@@ -70,15 +63,6 @@ export function createSampleScreenshot(): SampleScreenshot {
     c.font = '26px ui-monospace, monospace'
     c.fillText(field.value, field.x, field.y)
 
-    const width = Math.min(c.measureText(field.value).width + 20, 330)
-    regions.push({
-      id: field.id,
-      label: field.id.replace('sample-', '').replace('api', 'api-key'),
-      x: (field.x - 8) / 960,
-      y: (field.y - 30) / 540,
-      w: width / 960,
-      h: 40 / 540,
-    })
   }
 
   c.fillStyle = '#8b95a3'
@@ -91,10 +75,10 @@ export function createSampleScreenshot(): SampleScreenshot {
     'PAN: ABCDE1234F',
     'Phone: +91 98765 43210',
     'Payment card: 4111 1111 1111 1111',
-    'API_KEY=sk-demo4f8a2c9e',
+    'API_KEY=sk-test4f8a2c9e',
     'Account email: pilot@example.test',
     'Verification OTP 048216',
   ].join('\n')
 
-  return { dataUrl: canvas.toDataURL('image/png'), regions, text }
+  return { dataUrl: canvas.toDataURL('image/png'), text }
 }

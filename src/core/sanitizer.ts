@@ -9,6 +9,7 @@ const tokenNames: Record<RedactionCategory, string> = {
   ipv4: 'IPV4', ipv6: 'IPV6', email: 'EMAIL', discord: 'DISCORD',
   'discord-token': 'DISCORD_TOKEN', jwt: 'JWT', 'api-key': 'API_KEY',
   env: 'ENV_SECRET', entropy: 'HIGH_ENTROPY', phone: 'PHONE', dob: 'DOB',
+  name: 'NAME', 'id-number': 'ID_NUMBER', address: 'ADDRESS',
   'credit-card': 'CARD', 'call-banner': 'CALL_BANNER', face: 'FACE',
   'nsfw-sensitive': 'NSFW_SENSITIVE', custom: 'CUSTOM',
 }

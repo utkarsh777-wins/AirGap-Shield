@@ -2,7 +2,7 @@ import type { Preset } from '../core/policy'
 import type { Rect } from '../core/boxTracker'
 
 export interface DemoState { preset: Preset; popup: boolean }
-export interface ScanFrame { timestamp: number; demo?: DemoState; bitmap?: ImageBitmap }
+export interface ScanFrame { timestamp: number; demo?: DemoState; bitmap?: ImageBitmap; includeFaceObservations?: boolean }
 export interface Observation extends Rect {
   id: string
   text: string

@@ -3,9 +3,9 @@ import { auditEntry } from './audit'
 
 describe('sanitized audit log', () => {
   it('stores only allowlisted metadata', () => {
-    const entry = auditEntry('detected', 'otp', 'gaming', 'mock')
+    const entry = auditEntry('detected', 'otp', 'gaming', 'webcam')
     expect(entry).toEqual({
-      time: expect.any(String), action: 'detected', category: 'otp', mode: 'gaming', source: 'mock',
+      time: expect.any(String), action: 'detected', category: 'otp', mode: 'gaming', source: 'webcam',
     })
     expect(Object.keys(entry).sort()).toEqual(['action', 'category', 'mode', 'source', 'time'])
   })
@@ -19,6 +19,6 @@ describe('sanitized audit log', () => {
   it('preserves safe manual and custom categories', () => {
     expect(auditEntry('locked', 'manual', 'studio', 'screen').category).toBe('manual')
     expect(auditEntry('detected', 'custom', 'studio', 'screen').category).toBe('custom')
-    expect(auditEntry('cleared', 'face', 'work', 'mock').category).toBe('face')
+    expect(auditEntry('cleared', 'face', 'work', 'webcam').category).toBe('face')
   })
 })

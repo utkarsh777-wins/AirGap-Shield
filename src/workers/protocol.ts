@@ -11,5 +11,5 @@ export type Request =
 
 export type Response =
   | { type: 'READY'; adapters: AdapterStatus[]; aiActive: boolean }
-  | { type: 'SCAN_RESULT'; timestamp: number; regions: Region[]; latency: number }
+  | { type: 'SCAN_RESULT'; timestamp: number; regions: Region[]; observations: Region[]; latency: number }
   | { type: 'ERROR'; message: string }

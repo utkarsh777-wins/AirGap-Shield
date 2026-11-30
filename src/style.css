@@ -544,6 +544,9 @@ small[role='status'] { color: var(--safe); font-size: 11px; }
   .mode-card span { font-size: 11px; }
   .stage-frame { padding: 6px; }
   .stage-dock { bottom: 10px; gap: 4px; padding: 5px; }
+  .stage-shell:not(.expanded) .stage-dock {
+    position: relative; left: auto; bottom: auto; transform: none; margin: 8px auto 0;
+  }
   .dock-btn { padding: 0 6px; font-size: 10px; }
   .stage-foot { padding: 7px 9px; }
   .stage-foot span { font-size: 10px; }
@@ -562,6 +565,11 @@ small[role='status'] { color: var(--safe); font-size: 11px; }
   .live-pill { font-size: 9px; padding: 3px 7px; }
   .stage-hint { font-size: 9px; max-width: 60%; }
   .ai-pill { font-size: 9px; padding: 3px 6px; max-width: 116px; overflow: hidden; text-overflow: ellipsis; }
+  .studio-topbar .top-inner { grid-template-columns: auto auto minmax(0, 1fr); }
+  .studio-topbar .ai-pill { flex: none; }
+  .studio-topbar .ai-pill > span { display: none; }
+  .studio-topbar .telemetry .masks-metric { display: inline-flex; }
+  .studio-topbar .masks-metric .telemetry-label { display: inline; }
   .agent-policy-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .agent-policy-tabs button { padding: 0 5px; font-size: 10.5px; }
   .agent-policy-tabs button svg { width: 13px; height: 13px; }
@@ -586,3 +594,47 @@ small[role='status'] { color: var(--safe); font-size: 11px; }
   .agent-file-name { max-width: 210px; }
   .agent-image-tools .file-actions button { padding: 0 7px; font-size: 10.5px; }
 }
+@media (max-width: 365px) {
+  .studio-topbar .masks-metric .telemetry-label { display: none; }
+}
+
+/* Live studio feedback */
+.launch-state { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:20px; text-align:center; background:radial-gradient(ellipse at center,#19212b 0%,#090b0e 75%); }
+.launch-state > svg { width:38px; height:38px; color:#d4a359; }
+.launch-state h1 { font-size:clamp(18px,2.6vw,30px); margin:0; }
+.launch-state > div { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
+.launch-state button { display:flex; align-items:center; gap:8px; padding:11px 16px; border:1px solid #d4a359; border-radius:8px; background:#d4a359; color:#090b0e; font-weight:600; }
+.launch-state button + button { background:#12161c; color:#e5e7eb; border-color:#3a4555; }
+.launch-state small { color:#9ca8b8; font-size:11px; }
+.scanning i { animation:scan-pulse 1s ease-in-out infinite; }
+@keyframes scan-pulse { 50% { opacity:.35; box-shadow:0 0 0 5px #d4a35925; } }
+@keyframes caught-flash { from { color:#34d399; background:#34d39930; } to { background:transparent; } }
+.caught { animation:caught-flash 1.2s ease-out; border-radius:5px; }
+.category-chip { cursor:pointer; opacity:.55; }
+.category-chip[aria-pressed=true] { opacity:1; background:#d4a35918; border-color:#d4a35975; color:#ecd1a6; }
+button, .mode-card, .stage-dock, .rail-card { transition:background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
+button:active { transform:translateY(1px); }
+.stage-dock:hover { box-shadow:0 8px 28px #0008; }
+.studio-toast {
+  position: fixed; right: 16px; bottom: 16px; z-index: 10;
+  display: flex; align-items: center; gap: 8px;
+  max-width: calc(100vw - 32px); padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text);
+  box-shadow: 0 8px 24px #0008; pointer-events: none;
+}
+.studio-toast svg { width: 15px; height: 15px; flex: none; color: var(--gold); }
+@supports (interpolate-size: allow-keywords) {
+  .drawer::details-content {
+    interpolate-size: allow-keywords;
+    height: 0; opacity: 0; overflow: clip;
+    transition: height .18s ease, opacity .18s ease, content-visibility .18s allow-discrete;
+  }
+  .drawer[open]::details-content { height: auto; opacity: 1; }
+}
+.region-list .region { display:flex; gap:8px; text-align:left; justify-content:space-between; width:100%; }
+.region small { display:block; color:#9ca8b8; font:10px ui-monospace,monospace; }
+.stage-dock { flex-wrap:wrap; max-width:100%; }
+@media(max-width:600px) { .launch-state { gap:7px; padding:12px; } .launch-state > svg { width:23px; height:23px; } .launch-state button { padding:8px 10px; font-size:12px; } .launch-state small { font-size:9px; } }
+@media(prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none!important; transition:none!important; } }
+.idle .stage-dock { position:relative; left:auto; bottom:auto; transform:none; margin:10px auto 0; }

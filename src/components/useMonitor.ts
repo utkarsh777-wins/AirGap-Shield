@@ -1,18 +1,32 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { BoxTracker, type Region } from '../core/boxTracker'
 import { FrameRing } from '../core/ringBuffer'
-import type { DemoState } from '../adapters/PerceptionAdapter'
-import { WIDTH, HEIGHT } from '../adapters/mockScene'
+import { WIDTH, HEIGHT } from '../core/frame'
 import type { AdapterName, Request, Response } from '../workers/protocol'
 import { initialTelemetry, type Settings, type Source } from '../store/session'
-import { drawDemo } from './demoCanvas'
 import { paintMask } from './masks'
 
 interface Snapshot {
-  demo?: DemoState
-  pixels?: HTMLCanvasElement
+  pixels: HTMLCanvasElement
   regions: Region[]
   close(): void
+}
+
+function mergeMasks(previous: Region[], observed: Region[]): Region[] {
+  const merged = new Map(previous.map(region => [region.id, region]))
+  for (const region of observed) {
+    const old = merged.get(region.id)
+    if (!old) {
+      merged.set(region.id, region)
+      continue
+    }
+    const x = Math.min(old.x, region.x), y = Math.min(old.y, region.y)
+    merged.set(region.id, { ...region, x, y,
+      w: Math.max(old.x + old.w, region.x + region.w) - x,
+      h: Math.max(old.y + old.h, region.y + region.h) - y,
+    })
+  }
+  return [...merged.values()]
 }
 
 function drawVideo(c: CanvasRenderingContext2D, video: HTMLVideoElement) {
@@ -27,8 +41,8 @@ function drawVideo(c: CanvasRenderingContext2D, video: HTMLVideoElement) {
 export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: Source, video: HTMLVideoElement | null, settings: Settings) {
   const latest = useRef(settings)
   const [stats, setStats] = useState(initialTelemetry)
-  const [state, setState] = useState('Starting monitor…')
-  const [ai, setAi] = useState({ active: false, note: 'Fallback: Rules/Demo' })
+  const [state, setState] = useState('Choose a source to begin')
+  const [ai, setAi] = useState({ active: false, note: 'Choose a source' })
   const visible = useRef<Region[]>([])
   const output = useRef<HTMLCanvasElement | null>(null)
   const outputReady = useRef(false)
@@ -51,8 +65,8 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     const out = program.getContext('2d')!
     const scratch = document.createElement('canvas')
     const scanCanvas = document.createElement('canvas')
-    scanCanvas.width = 640
-    scanCanvas.height = 640 * HEIGHT / WIDTH
+    scanCanvas.width = source === 'screen' ? 1280 : 960
+    scanCanvas.height = scanCanvas.width * HEIGHT / WIDTH
     const ring = new FrameRing<Snapshot>(48, latest.current.delay)
     const pool: HTMLCanvasElement[] = []
     const captureWidth = window.innerWidth < 700 ? 480 : 640
@@ -63,14 +77,20 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       setState(message)
       setStats(initialTelemetry)
     }
-    blank(source !== 'mock' && !video ? 'Waiting for capture…' : 'Starting monitor…')
-    if (source !== 'mock' && !video) return () => { output.current = null; program.width = 0 }
+    setAi({ active: false, note: source === 'idle' ? 'Choose a source' : 'Loading local models…' })
+    blank(!video ? 'Waiting for capture…' : 'Starting monitor…')
+    if (!video) return () => { output.current = null; program.width = 0 }
+    const player = video
     const worker = new Worker(new URL('../workers/perception.worker.ts', import.meta.url), { type: 'module' })
     const send = (request: Request) => worker.postMessage(request)
-    let tracker = new BoxTracker()
+    let tracker = new BoxTracker(1200, true)
+    let observations: Region[] = [], reported: Region[] = []
+    let recentScans: { timestamp: number; regions: Region[] }[] = []
+    let lastResult = 0
     let policy = latest.current.policy, preset = latest.current.preset
-    let version = 0, submittedVersion = 0, submittedPopup = false, scannedPopup: boolean | undefined
+    let version = 0, submittedVersion = 0
     let pending = false, ready = false, failed = false, showing = false
+    let checkedFrame = false, visionAvailable = false
     let latency = 0, lastScan = -Infinity, lastCapture = -Infinity, raf = 0, draws = 0
     const started = performance.now()
     let lastStats = started
@@ -81,35 +101,44 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       blank(message)
     }
     worker.onerror = () => {
-      setAi({ active: false, note: 'Fallback: Rules/Demo · worker stopped' })
-      stop('Perception worker stopped. Change source or edit the policy to retry.')
+      setAi({ active: false, note: 'Vision worker stopped' })
+      stop('Perception worker stopped. Restart capture to retry.')
     }
     worker.onmessage = ({ data }: MessageEvent<Response>) => {
       if (data.type === 'ERROR') {
-        setAi({ active: false, note: 'Fallback: Rules/Demo · ' + data.message })
+        setAi({ active: false, note: 'Vision limited · ' + data.message })
         stop(data.message)
         return
       }
       if (data.type === 'READY') {
         ready = true
+        visionAvailable = data.aiActive
         const active = data.adapters.filter(status => status.ok && status.name !== 'mock')
         setAi({
-          active: data.aiActive,
+          active: data.adapters.every(status => status.ok),
           note: data.aiActive
             ? 'On-Device AI Active · ' + active.map(status => status.name).join(' + ')
-            : 'Fallback: Rules/Demo · ' + (data.adapters.find(status => !status.ok)?.error ?? 'manual zones and rules still active'),
+            : 'Vision limited · ' + (data.adapters.find(status => !status.ok)?.error ?? 'manual zones and rules still active'),
         })
         return
       }
       pending = false
+      setStats(previous => ({ ...previous, scanning: false }))
       if (submittedVersion !== version) return
       latency = data.latency
-      scannedPopup = submittedPopup
       // Real inference can outlast the tracker retention window. Start the
       // display lifetime when results arrive so fresh masks remain visible.
-      tracker.update(performance.now(), data.regions)
+      lastResult = performance.now()
+      tracker.update(lastResult, data.regions)
+      observations = data.observations
+      checkedFrame = true
+      const regions = tracker.active(lastResult)
+      recentScans.push({ timestamp: data.timestamp, regions })
+      const next = [...regions, ...latest.current.zones]
+      reported = next
+      setStats(previous => ({ ...previous, latency: data.latency, regions: next }))
     }
-    const adapters: AdapterName[] = source === 'mock' ? ['mock'] : ['paddle', 'face']
+    const adapters: AdapterName[] = ['paddle', 'face']
     send({ type: 'INIT', adapters, policy })
 
     function mask(ctx: CanvasRenderingContext2D, regions: Region[], outline: boolean) {
@@ -133,78 +162,82 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       ring.setDelay(s.delay)
       if (s.policy !== policy || s.preset !== preset) {
         policy = s.policy; preset = s.preset; version++
-        tracker = new BoxTracker()
-        scannedPopup = undefined; lastScan = -Infinity
+        tracker = new BoxTracker(1200, true)
+        observations = []; reported = []; recentScans = []; checkedFrame = false; lastResult = 0
+        if (!pending) lastScan = -Infinity
         ring.clear()
         send({ type: 'UPDATE_POLICY', policy })
         showing = false
         blank('Applying policy…')
       }
-      const popup = s.popupUntil > now
-      const demo = source === 'mock' ? { preset, popup } : undefined
-      if (ready && !pending && (!video || video.readyState >= 2) && (now - lastScan >= s.interval || submittedPopup !== popup)) {
-        lastScan = now; submittedPopup = popup; submittedVersion = version; pending = true
-        if (video) {
-          drawVideo(scanCanvas.getContext('2d')!, video)
-          void createImageBitmap(scanCanvas).then(bitmap => {
-            if (failed) { bitmap.close(); return }
-            try {
-              worker.postMessage({ type: 'SCAN_FRAME', frame: { timestamp: now, bitmap } } satisfies Request, [bitmap])
-            } catch (error) {
-              bitmap.close()
-              throw error
-            }
-          }).catch(() => {
-            if (!failed) stop('Could not scan this feed. Switch sources to retry.')
-          })
-        } else send({ type: 'SCAN_FRAME', frame: { timestamp: now, demo } })
+      if (ready && !pending && player.readyState >= 2 && (now - lastScan >= s.interval)) {
+        lastScan = now; submittedVersion = version; pending = true
+        setStats(previous => ({ ...previous, scanning: true }))
+        drawVideo(scanCanvas.getContext('2d')!, player)
+        void createImageBitmap(scanCanvas).then(bitmap => {
+          if (failed) { bitmap.close(); return }
+          try {
+            worker.postMessage({ type: 'SCAN_FRAME', frame: { timestamp: now, bitmap, includeFaceObservations: s.overlay } } satisfies Request, [bitmap])
+          } catch (error) {
+            bitmap.close()
+            throw error
+          }
+        }).catch(() => {
+          if (!failed) stop('Could not scan this feed. Restart capture to retry.')
+        })
       }
-      if (pending && now - lastScan > 25_000) { stop('Scan timed out. Edit the rule and restart the source.'); return }
-      if (video && video.readyState < 2) return
-      if (demo && scannedPopup !== popup) return
+      if (pending && now - lastScan > 25_000) { stop('Scan timed out. Restart capture to retry.'); return }
+      if (player.readyState < 2) return
       try {
-        const detected = tracker.active(now)
+        const detected = tracker.active(pending ? lastResult : now)
         visible.current = [...detected, ...s.zones]
         // The monitor reads the current media element directly on every animation frame.
-        if (video) drawVideo(c, video)
-        else if (demo) drawDemo(c, demo, now)
+        drawVideo(c, player)
         mask(c, visible.current, true)
+        if (s.overlay) {
+          c.strokeStyle = '#d4a359'; c.lineWidth = 1
+          for (const box of observations) c.strokeRect(box.x * WIDTH, box.y * HEIGHT, box.w * WIDTH, box.h * HEIGHT)
+        }
         draws++
         if (!showing) { showing = true; setState('') }
 
-        // Capture at most 30 outgoing frames/s. Demo snapshots only own scene descriptors.
+        // Capture at most 30 outgoing frames per second.
         if (now - lastCapture >= 1000 / 30 - 0.5) {
           lastCapture = now
           if (s.delay === 0) {
-            if (video) drawVideo(out, video)
-            else if (demo) drawDemo(out, demo, now)
+            drawVideo(out, player)
             publish(out, visible.current)
-          } else {
-            let pixels: HTMLCanvasElement | undefined
-            if (video) {
-              pixels = pool.pop()
-              if (!pixels) {
-                pixels = document.createElement('canvas')
-                pixels.width = captureWidth
-                pixels.height = captureWidth * HEIGHT / WIDTH
-              }
-              drawVideo(pixels.getContext('2d')!, video)
+          } else if (ready && (checkedFrame || !visionAvailable)) {
+            const pixels = pool.pop() ?? document.createElement('canvas')
+            if (pixels.width !== captureWidth) {
+              pixels.width = captureWidth
+              pixels.height = captureWidth * HEIGHT / WIDTH
             }
-            ring.push(now, { demo, pixels, regions: detected, close() { if (pixels) pool.push(pixels) } })
+            drawVideo(pixels.getContext('2d')!, player)
+            ring.push(now, { pixels, regions: detected, close() { pool.push(pixels) } })
           }
         }
-        while (ring.consume(now, (frame, time) => {
-          if (frame.demo) drawDemo(out, frame.demo, time)
-          else if (frame.pixels) out.drawImage(frame.pixels, 0, 0, WIDTH, HEIGHT)
-          publish(out, [...frame.regions, ...s.zones])
+        recentScans = recentScans.filter(scan => now - scan.timestamp <= 1500 + s.interval)
+        while (ring.consume(now, (frame, timestamp) => {
+          // A scan sampled after this frame can still protect it if the worker
+          // finishes before the buffer releases its pixels.
+          const scan = recentScans.find(result => result.timestamp >= timestamp && result.timestamp - timestamp <= s.interval)
+          const regions = scan ? mergeMasks(frame.regions, scan.regions) : frame.regions
+          out.drawImage(frame.pixels, 0, 0, WIDTH, HEIGHT)
+          publish(out, [...regions, ...s.zones])
         })) { /* Drain eligible frames after a suspended tab resumes. */ }
       } catch {
         stop('The renderer could not draw this feed. Switch sources to retry.')
         return
       }
+      const changed = reported.length !== visible.current.length || reported.some((region, index) => region.id !== visible.current[index].id)
+      if (changed) reported = visible.current
       if (now - lastStats >= 500) {
-        setStats({ fps: Math.round(draws * 1000 / (now - lastStats)), latency, elapsed: Math.floor((now - started) / 1000), regions: visible.current })
+        setStats({ fps: Math.round(draws * 1000 / (now - lastStats)), latency, elapsed: Math.floor((now - started) / 1000), regions: reported, scanning: pending })
         draws = 0; lastStats = now
+      } else if (changed) {
+        const regions = reported
+        setStats(previous => ({ ...previous, regions }))
       }
     }
     raf = requestAnimationFrame(tick)

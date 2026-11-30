@@ -18,7 +18,7 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy): Promise<Im
     let settled = false
     let transferred = false
     let aiActive = false
-    let initNote = 'Fallback: Rules/Demo'
+    let initNote = 'Vision unavailable'
     const worker = new Worker(new URL('../../workers/perception.worker.ts', import.meta.url), { type: 'module' })
     const finish = (result: ImageScanResult) => {
       if (settled) return
@@ -29,18 +29,18 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy): Promise<Im
       resolve(result)
     }
     const timer = window.setTimeout(() => finish({
-      regions: [], aiActive: false, note: 'OCR timed out on this device. Rules/Demo fallback is active.',
+      regions: [], aiActive: false, note: 'OCR timed out on this device. Manual protection is available.',
     }), 25_000)
 
     worker.onerror = () => finish({
-      regions: [], aiActive: false, note: 'OCR worker unavailable. Rules/Demo fallback is active.',
+      regions: [], aiActive: false, note: 'OCR worker unavailable. Manual protection is available.',
     })
     worker.onmessage = ({ data }: MessageEvent<Response>) => {
       if (data.type === 'READY') {
         aiActive = data.aiActive
         initNote = data.aiActive
           ? 'On-Device AI Active'
-          : 'Fallback: Rules/Demo · ' + (data.adapters.find(status => !status.ok)?.error ?? 'no model available')
+          : 'Vision unavailable · ' + (data.adapters.find(status => !status.ok)?.error ?? 'no model available')
         const request: Request = { type: 'SCAN_FRAME', frame: { timestamp: performance.now(), bitmap } }
         transferred = true
         worker.postMessage(request, [bitmap])
@@ -57,7 +57,7 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy): Promise<Im
         return
       }
       if (data.type === 'ERROR') {
-        finish({ regions: [], aiActive: false, note: 'Fallback: Rules/Demo · ' + data.message })
+        finish({ regions: [], aiActive: false, note: 'Vision unavailable · ' + data.message })
       }
     }
     worker.postMessage({ type: 'INIT', adapters: ['paddle', 'face'], policy } satisfies Request)

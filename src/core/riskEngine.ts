@@ -84,6 +84,24 @@ const rules: Rule[] = [
   { kind: 'entropy', pattern: /[A-Za-z0-9_+/=-]{16,}/g },
 ]
 
+const fieldLabels = {
+  name: String.raw`(?:student\s+|full\s+)?name`,
+  'id-number': String.raw`(?:registration|reg\.?|roll|id)\s*(?:number|no\.?|#)`,
+  dob: String.raw`(?:d\.?o\.?b\.?|date\s+of\s+birth)`,
+  address: String.raw`address`,
+  phone: String.raw`(?:phone|mobile)(?:\s+(?:number|no\.?))?`,
+} satisfies Partial<Record<RiskKind, string>>
+const fieldLabel = Object.values(fieldLabels).join('|')
+const labelOnly = new RegExp(`^(?:${fieldLabel})[\\s:：=#.–-]*$`, 'i')
+const inlineFields = Object.entries(fieldLabels).map(([kind, label]) => ({
+  kind: kind as keyof typeof fieldLabels,
+  pattern: new RegExp(String.raw`(?:^[ \t]*|(?<=[ \t])(?=(?:${label})[ \t]*[:：=]))(?:${label})(?:[ \t]*[:：=–-][ \t]*|[ \t]+)(?<value>\S[^\r\n]*?)(?=[ \t]+(?:${fieldLabel})[ \t]*[:：=]|[ \t]*$)`, 'gim'),
+}))
+
+export function isFieldLabel(text: string): boolean {
+  return labelOnly.test(text.trim())
+}
+
 export function detect(text: string, policy: Policy): Finding[] {
   const findings: Finding[] = []
   const spans = (keywords: readonly string[] = [], patterns: readonly string[] = []) => {
@@ -107,6 +125,23 @@ export function detect(text: string, policy: Policy): Finding[] {
       if (rule.accept && !rule.accept(value)) continue
       if (findings.some(f => start < f.end && end > f.start)) continue
       findings.push({ kind: rule.kind, value, start, end })
+    }
+  }
+  // Form values can include spaces or punctuation and span an existing
+  // regex match. Cover the full value while retaining exact checksum matches.
+  for (const { kind, pattern } of inlineFields) {
+    if (!policy.enabled.includes(kind)) continue
+    for (const match of text.matchAll(pattern)) {
+      const value = match.groups!.value
+      if (isFieldLabel(value) || !/[\p{L}\p{N}]/u.test(value)) continue
+      if ((kind === 'dob' || kind === 'phone') && !/\d/.test(value)) continue
+      const start = match.index! + match[0].lastIndexOf(value)
+      const field = { kind, value, start, end: start + value.length }
+      if (findings.some(f => f.start === field.start && f.end === field.end)) continue
+      for (let i = findings.length - 1; i >= 0; i--) {
+        if (overlaps(findings[i], field)) findings.splice(i, 1)
+      }
+      findings.push(field)
     }
   }
   for (const match of spans(policy.blacklist, policy.blacklistRegex)) {

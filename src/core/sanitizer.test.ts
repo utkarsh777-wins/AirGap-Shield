@@ -6,6 +6,12 @@ const all: Policy = { enabled: kinds }
 const fixed = new Date('2026-11-30T10:00:00.000Z')
 
 describe('sanitizeTextPayload', () => {
+  it('keeps inline field labels and removes complete values from the payload', () => {
+    const raw = 'Name: Anika Shah  ID No: A42\nAddress: 12 Park Road\nPhone: (202) 555-0107'
+    expect(sanitizeTextPayload(raw, all, fixed).sanitizedText).toBe(
+      'Name: [REDACTED_NAME]  ID No: [REDACTED_ID_NUMBER]\nAddress: [REDACTED_ADDRESS]\nPhone: [REDACTED_PHONE]',
+    )
+  })
   it('replaces every category with a stable value-free token', () => {
     const text = 'ID 2345 6789 0124 card 4111 1111 1111 1111 key sk-demo12345678 mail player@example.test'
     const payload = sanitizeTextPayload(text, all, fixed)

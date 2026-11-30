@@ -28,17 +28,6 @@ const styleChoices = [
   { value: 'solid', label: 'Solid', icon: I.Square },
 ] as const
 
-const sampleText = [
-  'Cloud agent memory snapshot',
-  'Aadhaar: 2345 6789 0124',
-  'PAN: ABCDE1234F',
-  'Phone: +91 98765 43210',
-  'Payment card: 4111 1111 1111 1111',
-  'API_KEY=sk-demo4f8a2c9e',
-  'Account email: pilot@example.test',
-  'Verification OTP 048216',
-].join('\n')
-
 function categoryOf(label: string): RedactionCategory {
   return isRedactionCategory(label) ? label : 'custom'
 }
@@ -51,7 +40,7 @@ function copyText(value: string) {
 export function AgentGuardPage() {
   const [preset, setPreset] = useState<Preset>('work')
   const [policy, setPolicy] = useState<Policy>({ ...presets.work })
-  const [rawText, setRawText] = useState(sampleText)
+  const [rawText, setRawText] = useState('')
   const [image, setImage] = useState<LoadedImage | null>(null)
   const [imageRegions, setImageRegions] = useState<Region[]>([])
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
@@ -59,7 +48,7 @@ export function AgentGuardPage() {
   const [style, setStyle] = useState<Style>('blur')
   const [intensity, setIntensity] = useState(58)
   const [aiActive, setAiActive] = useState(false)
-  const [aiNote, setAiNote] = useState('Fallback: Rules/Demo · paste text works immediately')
+  const [aiNote, setAiNote] = useState('Vision unavailable · paste text works immediately')
   const [scanning, setScanning] = useState(false)
   const [toast, setToast] = useState('')
   const [airplane, setAirplane] = useState(true)
@@ -68,6 +57,7 @@ export function AgentGuardPage() {
   const [running, setRunning] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
+  const scanSequence = useRef(0)
 
   const sanitized = useMemo(() => sanitizeTextPayload(rawText, policy), [rawText, policy])
   const imageAudit = useMemo<AgentAuditEntry[]>(() => imageRegions.map(region => {
@@ -114,18 +104,24 @@ export function AgentGuardPage() {
   }, [image])
 
   const choosePreset = (next: Preset) => {
+    if (next === preset) return
+    const nextPolicy = { ...presets[next] }
     setPreset(next)
-    setPolicy({ ...presets[next] })
+    setPolicy(nextPolicy)
     setRevealed(new Set())
+    if (image) void scanSource(image.src, nextPolicy)
     setToast('Policy switched to ' + (next === 'studio' ? 'Content Studio' : next) + '.')
   }
 
-  const scanSource = async (src: string) => {
+  const scanSource = async (src: string, scanPolicy = policy) => {
+    const sequence = ++scanSequence.current
     setScanning(true)
     try {
       const blob = await (await fetch(src)).blob()
       const bitmap = await createImageBitmap(blob)
-      const result = await scanImageBitmap(bitmap, policy)
+      if (sequence !== scanSequence.current) { bitmap.close(); return }
+      const result = await scanImageBitmap(bitmap, scanPolicy)
+      if (sequence !== scanSequence.current) return
       setImageRegions(result.regions)
       setRevealed(new Set())
       setScanTime(new Date().toISOString())
@@ -133,14 +129,15 @@ export function AgentGuardPage() {
       setAiNote(result.note)
       setToast(result.aiActive
         ? 'On-device OCR found ' + result.regions.length + ' region(s).'
-        : 'Fallback: Rules/Demo · ' + result.note)
+        : 'Vision unavailable · ' + result.note)
     } catch (error) {
+      if (sequence !== scanSequence.current) return
       setImageRegions([])
       setAiActive(false)
-      setAiNote('Fallback: Rules/Demo · image could not be decoded')
+      setAiNote('Vision unavailable · image could not be decoded')
       setToast(error instanceof Error ? error.message : 'The image could not be scanned.')
     } finally {
-      setScanning(false)
+      if (sequence === scanSequence.current) setScanning(false)
     }
   }
 
@@ -186,13 +183,13 @@ export function AgentGuardPage() {
   const loadSample = () => {
     const sample = createSampleScreenshot()
     setImage({ src: sample.dataUrl, name: 'sample-id-credentials.png' })
-    setImageRegions(sample.regions)
+    setImageRegions([])
     setRevealed(new Set())
     setRawText(sample.text)
     setScanTime(new Date().toISOString())
     setAiActive(false)
-    setAiNote('Fallback: Rules/Demo · curated sample regions')
-    setToast('Sample ID/credential screenshot loaded with six known masks.')
+    setAiNote('Scanning locally…')
+    void scanSource(sample.dataUrl)
   }
 
   const toggleRegion = (region: Region) => {
@@ -253,7 +250,7 @@ export function AgentGuardPage() {
     event.preventDefault()
     if (airplane) {
       setAgentResult([
-        'Offline simulated agent check',
+        'Local payload validation',
         '────────────────────────────',
         'Payload accepted: ' + sanitized.sanitizedText.length + ' characters.',
         'Redaction tokens: ' + sanitized.detections.length + ' text · ' + imageRegions.length + ' image.',
@@ -308,7 +305,7 @@ export function AgentGuardPage() {
           <span className="masks-metric"><span className="telemetry-label">Net</span><strong>{airplane ? '0' : 'ON'}</strong></span>
         </div>
         <span className={'ai-pill' + (aiActive ? ' active' : '')} title={aiNote}>
-          <I.BrainCircuit/>{aiActive ? 'On-Device AI Active' : 'Fallback: Rules/Demo'}
+          <I.BrainCircuit/>{aiActive ? 'On-Device AI Active' : 'Vision unavailable'}
         </span>
       </div>
     </div></header>
@@ -339,10 +336,10 @@ export function AgentGuardPage() {
                 onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') fileInput.current?.click() }}>
                 <I.ImageUp/>
                 <strong>Drop, paste or choose a screenshot</strong>
-                <span>Processed on this device. Nothing is uploaded.</span>
+                <span>Focus here and press Ctrl+V to paste a screenshot.</span>
                 <div className="file-actions">
                   <button type="button" onClick={() => fileInput.current?.click()}><I.Upload/>Choose image</button>
-                  <button type="button" onClick={loadSample}><I.Sparkles/>Sample ID screenshot</button>
+                  <button type="button" onClick={loadSample}><I.Sparkles/>Load Test Case</button>
                 </div>
                 {image && <span className="agent-file-name"><I.ImageDown/>{image.name}</span>}
                 <input ref={fileInput} hidden type="file" accept="image/*" aria-label="Upload screenshot" onChange={onFile}/>
@@ -354,7 +351,6 @@ export function AgentGuardPage() {
                   onChange={event => setRawText(event.target.value)}/>
                 <div className="file-actions">
                   <button type="button" onClick={() => setRawText('')}><I.Trash2/>Clear text</button>
-                  <button type="button" onClick={() => setRawText(sampleText)}><I.ClipboardPaste/>Insert sample text</button>
                 </div>
               </div>
             </div>
@@ -371,7 +367,7 @@ export function AgentGuardPage() {
                   {image
                     ? <RedactedImage src={image.src} regions={imageRegions} revealed={revealed}
                       style={style} intensity={intensity} canvasRef={preview}/>
-                    : <div className="agent-empty"><I.ImageUp/><span>No screenshot loaded</span><small>Try the sample to see the redactor.</small></div>}
+                    : <div className="agent-empty"><I.ImageUp/><span>No screenshot loaded</span><small>Upload, paste or drop a screenshot to begin.</small></div>}
                   {scanning && <div className="agent-scanning" role="status"><I.BrainCircuit/>On-device OCR running…</div>}
                   <div className="agent-image-tools">
                     <div className="dock-group" role="group" aria-label="Mask style">
@@ -445,18 +441,18 @@ export function AgentGuardPage() {
               <div className="rail-title"><h3><I.Plane/>Gemini handoff test</h3><span>{airplane ? 'offline' : 'network on'}</span></div>
               <label className="agent-toggle">
                 <input type="checkbox" checked={airplane} onChange={event => setAirplane(event.target.checked)}/>
-                <span><strong>Airplane Mode</strong><small>Simulated local agent check · 0 requests</small></span>
+                <span><strong>Airplane Mode</strong><small>Validate sanitized payload locally</small></span>
               </label>
               {!airplane && <input className="agent-key" type="password" value={geminiKey} autoComplete="off"
                 placeholder="Gemini API key (memory only)" aria-label="Gemini API key"
                 onChange={event => setGeminiKey(event.target.value)}/>}
               <form onSubmit={testWithGemini}>
                 <button type="submit" className="broadcast-btn agent-test-btn" disabled={running}>
-                  <I.Send/>{running ? 'Testing…' : 'Test Payload with Gemini'}
+                  <I.Send/>{running ? 'Testing…' : airplane ? 'Validate Payload Locally' : 'Test Payload with Gemini'}
                 </button>
               </form>
               <p className="agent-note">{airplane
-                ? 'Airplane Mode is on. The inspector proves zero raw secrets leave the browser.'
+                ? 'Local validation is on. No cloud request is sent.'
                 : 'Network is on. Only the sanitized text above is sent when you press the button.'}</p>
               {agentResult && <pre className="agent-agent-result" aria-live="polite">{agentResult}</pre>}
             </div>

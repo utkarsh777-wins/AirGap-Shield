@@ -2,7 +2,7 @@ import type { Region } from '../core/boxTracker'
 import type { Preset, Policy } from '../core/policy'
 import type { Delay } from '../core/ringBuffer'
 
-export type Source = 'mock' | 'webcam' | 'screen'
+export type Source = 'idle' | 'webcam' | 'screen'
 export type Style = 'blur' | 'pixelate' | 'solid'
 export interface Settings {
   policy: Policy
@@ -13,17 +13,18 @@ export interface Settings {
   style: Style
   zones: Region[]
   revealed: ReadonlySet<string>
-  popupUntil: number
+  overlay: boolean
 }
 export interface Telemetry {
   fps: number
   latency: number
   regions: Region[]
   elapsed: number
+  scanning: boolean
 }
-export const initialTelemetry: Telemetry = { fps: 0, latency: 0, regions: [], elapsed: 0 }
+export const initialTelemetry: Telemetry = { fps: 0, latency: 0, regions: [], elapsed: 0, scanning: false }
 export const labels: Record<string, string> = {
-  'discord-token': 'Discord token', 'credit-card': 'Payment card', 'call-banner': 'Call banner', face: 'Face', 'nsfw-sensitive': 'Sensitive content', custom: 'Custom rule', entropy: 'High entropy', phone: 'Phone', upi: 'UPI ID',
-  ipv4: 'IP address', ipv6: 'IP address', email: 'Email', discord: 'Discord', otp: 'OTP',
-  'api-key': 'API key', jwt: 'JWT', env: 'Env secret', aadhaar: 'Aadhaar', pan: 'PAN', dob: 'Birth date', manual: 'Manual zone',
+  'discord-token': 'Discord token', 'credit-card': 'Cards (Luhn)', 'call-banner': 'Call banners', face: 'Faces', 'nsfw-sensitive': 'Sensitive content', custom: 'Custom rule', entropy: 'High entropy', phone: 'Phone numbers', upi: 'UPI ID',
+  ipv4: 'IPv4', ipv6: 'IPv6', email: 'Emails', discord: 'Discord', otp: 'OTPs', name: 'Names', 'id-number': 'ID numbers', address: 'Addresses',
+  'api-key': 'API key', jwt: 'JWT', env: 'Env secret', aadhaar: 'Aadhaar (Verhoeff)', pan: 'PAN', dob: 'Birth date', manual: 'Manual zone',
 }

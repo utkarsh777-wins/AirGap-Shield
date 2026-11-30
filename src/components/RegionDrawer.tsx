@@ -15,7 +15,7 @@ const time = (value: string) => new Date(value).toLocaleTimeString([], { hour12:
 
 export function RegionDrawer({ regions, revealed, audit, toggle, download }: Props) {
   const masked = regions.filter(region => !revealed.has(region.id)).length
-  return <details className="rail-card drawer">
+  return <details className="rail-card drawer" open>
     <summary>
       <h2><I.Scan/>Detected regions &amp; audit log</h2>
       <span className="drawer-count">{masked} masked</span>
@@ -27,7 +27,8 @@ export function RegionDrawer({ regions, revealed, audit, toggle, download }: Pro
         <div className="region-list">{regions.length ? regions.map(region =>
           <button key={region.id} className={'region' + (revealed.has(region.id) ? ' revealed' : '')}
             aria-pressed={revealed.has(region.id)} onClick={() => toggle(region)}>
-            {revealed.has(region.id) ? <I.Unlock/> : <I.Lock/>}{labels[region.label] ?? region.label}
+            {revealed.has(region.id) ? <I.Unlock/> : <I.Lock/>}<span>{labels[region.label] ?? region.label}<small>{region.source ?? 'Manual'}{region.confidence !== undefined ? ' · ' + Math.round(region.confidence * 100) + '%' : ''}</small></span>
+            <span>{revealed.has(region.id) ? 'Lock' : 'Reveal'}</span>
           </button>) : <span className="empty">Waiting for detections…</span>}
         </div>
       </div>

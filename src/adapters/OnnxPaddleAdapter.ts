@@ -4,11 +4,11 @@ import type { Observation, PerceptionAdapter, ScanFrame } from './PerceptionAdap
 const DET_URL = '/models/paddle/det.onnx'
 const REC_URL = '/models/paddle/rec.onnx'
 const KEYS_URL = '/models/paddle/keys.txt'
-const DET_SIZE = 640
+const DET_SIZE = 960
 const REC_HEIGHT = 32
-const BOX_THRESHOLD = 0.32
-const BOX_SCORE = 0.48
-const MAX_BOXES = 24
+const BOX_THRESHOLD = 0.28
+const BOX_SCORE = 0.45
+const MAX_BOXES = 48
 
 interface Box { x: number; y: number; w: number; h: number; score: number }
 
@@ -56,7 +56,6 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const observations: Observation[] = []
     for (const [index, box] of boxes.slice(0, MAX_BOXES).entries()) {
       const text = await this.recognize(bitmap, box)
-      if (!text.trim()) continue
       observations.push({
         id: 'ocr-' + index,
         text,
@@ -87,9 +86,11 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
       input[size * 2 + i] = (pixels[p + 2] / 255 - 0.406) / 0.225
     }
     const tensor = new ort.Tensor('float32', input, [1, 3, scale.dh, scale.dw])
-    const result = await session.run({ [session.inputNames[0]]: tensor })
-    const output = result[session.outputNames[0]]
-    return output.data as Float32Array
+    try {
+      const result = await session.run({ [session.inputNames[0]]: tensor })
+      try { return new Float32Array(result[session.outputNames[0]].data as Float32Array) }
+      finally { for (const value of Object.values(result)) value.dispose() }
+    } finally { tensor.dispose() }
   }
 
   private async recognize(bitmap: ImageBitmap, box: Box): Promise<string> {
@@ -108,9 +109,13 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
       input[size * 2 + i] = pixels[p + 2] / 127.5 - 1
     }
     const tensor = new ort.Tensor('float32', input, [1, 3, REC_HEIGHT, width])
-    const result = await session.run({ [session.inputNames[0]]: tensor })
-    const output = result[session.outputNames[0]]
-    return decodeCtc(output.data as Float32Array, output.dims as number[], this.keys)
+    try {
+      const result = await session.run({ [session.inputNames[0]]: tensor })
+      try {
+        const output = result[session.outputNames[0]]
+        return decodeCtc(output.data as Float32Array, output.dims as number[], this.keys)
+      } finally { for (const value of Object.values(result)) value.dispose() }
+    } finally { tensor.dispose() }
   }
 
   dispose() {
@@ -198,7 +203,7 @@ function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH:
     if (count < 12 || bw < 3 || bh < 3) continue
     const average = score / count
     if (average < BOX_SCORE) continue
-    const pad = Math.max(2, Math.min(10, Math.round(Math.min(bw, bh) * 0.12)))
+    const pad = Math.max(2, Math.min(10, Math.round(Math.min(bw, bh) * 0.18)))
     const left = Math.max(0, minX - pad)
     const top = Math.max(0, minY - pad)
     const right = Math.min(w, maxX + pad + 1)
