@@ -6,7 +6,8 @@ export interface ScanFrame { timestamp: number; demo?: DemoState; bitmap?: Image
 export interface Observation extends Rect {
   id: string
   text: string
-  type: 'text' | 'face'
+  type: 'text' | 'face' | 'nsfw-sensitive'
+  confidence?: number
 }
 export interface PerceptionAdapter {
   init(): Promise<void>

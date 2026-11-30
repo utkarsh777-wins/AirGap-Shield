@@ -16,18 +16,28 @@ it.each(Object.keys(presets) as Preset[])('detects mock %s fields through the wo
 })
 it('detects sudden OTP and applies the next policy change', async () => {
   const scanner = new Scanner()
-  const frame = { timestamp: 200, demo: { preset: 'gamer' as const, popup: true } }
-  await scanner.handle({ type: 'INIT', adapter: 'mock', policy: presets.gamer })
+  const frame = { timestamp: 200, demo: { preset: 'gaming' as const, popup: true } }
+  await scanner.handle({ type: 'INIT', adapter: 'mock', policy: presets.gaming })
   expect(await scanner.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: expect.arrayContaining([expect.objectContaining({ label: 'otp' })]) })
   await scanner.handle({ type: 'UPDATE_POLICY', policy: { enabled: ['otp'], whitelist: ['048216'] } })
   expect(await scanner.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: [] })
+})
+it('applies custom blacklist and whitelist rules in the worker', async () => {
+  const scanner = new Scanner()
+  const frame = { timestamp: 300, demo: { preset: 'gaming' as const, popup: false } }
+  await scanner.handle({ type: 'INIT', adapter: 'mock', policy: { enabled: [], blacklist: ['RelayPilot'] } })
+  const custom = await scanner.handle({ type: 'SCAN_FRAME', frame })
+  expect(custom).toMatchObject({ regions: [expect.objectContaining({ label: 'custom' })] })
+  if (custom?.type === 'SCAN_RESULT') expect(custom.regions).toHaveLength(1)
+  await scanner.handle({ type: 'UPDATE_POLICY', policy: { enabled: ['ipv4'], whitelist: ['192.0.2.42'] } })
+  expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { ...frame, timestamp: 301 } })).toMatchObject({ regions: [] })
 })
 it('never fabricates OCR results on a live input', async () => {
   expect(await new MockPerceptionAdapter().scan({ timestamp: 0 })).toEqual([])
 })
 it.each(['paddle', 'face'] as const)('reports unavailable %s adapter and closes rejected frames', async adapter => {
   const scanner = new Scanner()
-  expect(await scanner.handle({ type: 'INIT', adapter, policy: presets.gamer })).toMatchObject({ type: 'ERROR' })
+  expect(await scanner.handle({ type: 'INIT', adapter, policy: presets.gaming })).toMatchObject({ type: 'ERROR' })
   const bitmap = { close: vi.fn() }
   expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 1, bitmap: bitmap as unknown as ImageBitmap } })).toMatchObject({ type: 'ERROR' })
   expect(bitmap.close).toHaveBeenCalledOnce()

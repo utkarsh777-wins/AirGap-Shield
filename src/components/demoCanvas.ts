@@ -74,7 +74,7 @@ export function drawDemo(c: Ctx, state: DemoState, timestamp: number) {
   type(c, 'GRID 07   /   28.61 N   77.21 E', 27, 464, 13, '#b0beb0')
   c.fillStyle = '#1b2425'; c.fillRect(594,55,366,435)
   c.fillStyle = '#42504c'; c.fillRect(594,55,1,435)
-  type(c, { gamer: 'Session details', developer: 'Environment', 'id-card': 'Identity record' }[state.preset], 620, 112, 29, '#ecede4', 'Barlow, sans-serif')
+  type(c, { gaming: 'Session details', work: 'Environment', 'studio': 'Identity record' }[state.preset], 620, 112, 29, '#ecede4', 'Barlow, sans-serif')
   for (const f of demoFields(state)) {
     const x = f.x * W, y = f.y * H
     if (f.id === 'popup') {
@@ -87,6 +87,7 @@ export function drawDemo(c: Ctx, state: DemoState, timestamp: number) {
   }
   c.fillStyle = '#101819'; c.fillRect(0,490,W,50)
   c.fillStyle = '#33403c'; c.fillRect(0,490,W,1)
-  type(c, '●  RELAY CONNECTED', 27, 519, 13, '#a6bc9f')
+  c.fillStyle = '#64d5a9'; c.beginPath(); c.arc(30, 514, 3, 0, Math.PI*2); c.fill()
+  type(c, 'RELAY CONNECTED', 41, 519, 13, '#a6bc9f')
   type(c, 'SYNTHETIC FEED', 785, 519, 13, '#92a39a')
 }

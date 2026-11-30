@@ -12,12 +12,12 @@ function field(id: string, caption: string, text: string, y: number, x = 622, w 
 export function demoFields(state: DemoState): DemoField[] {
   let fields: DemoField[]
   switch (state.preset) {
-    case 'developer':
+    case 'work':
       fields = [field('dev-key', 'API KEY', 'sk-demo19x4t2a8d', 180),
         field('dev-env', 'ENVIRONMENT', 'DB_PASSWORD=demo-local', 281),
         field('dev-jwt', 'SESSION TOKEN', 'eyJdemo.eyJuser.demo', 382)]
       break
-    case 'id-card':
+    case 'studio':
       fields = [field('id-number', 'AADHAAR NUMBER', '2345 6789 0123', 180),
         field('id-pan', 'PAN NUMBER', 'ABCDE1234F', 281),
         field('id-dob', 'DATE OF BIRTH', 'DOB 14/06/2000', 382)]

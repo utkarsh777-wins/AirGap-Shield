@@ -1,4 +1,4 @@
-export type Delay = 0 | 1000
+export type Delay = number
 export interface OwnedFrame { close(): void }
 interface Entry<T> { timestamp: number; frame: T }
 

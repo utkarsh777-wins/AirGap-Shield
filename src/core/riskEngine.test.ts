@@ -15,6 +15,9 @@ describe('OCR region detectors', () => {
     ['jwt', 'eyJdemo.eyJpayload.signed', 'eyJdemo.eyJpayload.signed'],
     ['api-key', 'sk-demo12345678', 'sk-demo12345678'], ['api-key', 'ghp_demo12345678', 'ghp_demo12345678'],
     ['api-key', 'AIzaDemo12345678', 'AIzaDemo12345678'], ['api-key', 'AKIA0000000000000000', 'AKIA0000000000000000'],
+    ['discord-token', 'mfa.abcdefghijklmnopqrstuvwxyz123456', 'mfa.abcdefghijklmnopqrstuvwxyz123456'],
+    ['credit-card', 'pay 4111 1111 1111 1111', '4111 1111 1111 1111'],
+    ['call-banner', 'Incoming call from Mom', 'Incoming call'],
     ['env', 'DB_PASSWORD="demo-value"', 'demo-value'], ['entropy', 'a1B2c3D4e5F6g7H8', 'a1B2c3D4e5F6g7H8'],
     ['entropy', 'qAzWsXeDcRfVtGbY', 'qAzWsXeDcRfVtGbY'],
     ['phone', '+91 98765 43210', '+91 98765 43210'], ['dob', 'DOB: 31/07/2000', '31/07/2000'],
@@ -26,13 +29,36 @@ describe('OCR region detectors', () => {
   })
   it.each(['score 12345', 'at 12:34:56', 'OTP 1234567', 'code 2024-09-01', 'score 1234 vs 5678',
     'net 300.1.2.3', '00:11:22', 'aaaaaaaaaaaaaaaaaa', 'short42', '1234567890123',
-    'ordinarylongenglishword', 'build 2025/10/01'])('ignores %s', text => expect(detect(text, all)).toEqual([]))
+    'ordinarylongenglishword', 'build 2025/10/01', 'timer 04:32 · score 98765 · K/D 12/4',
+    'player 4111111111112'])('ignores %s', text => expect(detect(text, all)).toEqual([]))
   it('applies presets, match precedence and exact value overrides', () => {
     const text = 'OTP 1234 OTP 1235 API_KEY=sk-demo12345678'
-    expect(detect(text, { ...presets.gamer, whitelist: ['1234'] }).map(f => f.value)).toEqual(['1235'])
-    expect(detect(text, presets.developer).map(f => f.kind)).toEqual(['api-key'])
-    expect(detect(text, { ...presets.developer, whitelist: ['sk-demo12345678'] })).toEqual([])
-    expect(detect(text, presets['id-card'])).toEqual([])
+    expect(detect(text, { ...presets.gaming, whitelist: ['1234'] }).map(f => f.value)).toEqual(['1235'])
+    expect(detect(text, presets.work).map(f => f.kind)).toEqual(['api-key'])
+    expect(detect(text, { ...presets.work, whitelist: ['sk-demo12345678'] })).toEqual([])
+    expect(detect(text, presets.gaming).map(f => f.kind)).toEqual(['otp', 'otp'])
+  })
+  it('applies case-insensitive custom blacklists and whitelists', () => {
+    const policy = {
+      ...presets.gaming,
+      blacklist: ['dragon'],
+      blacklistRegex: ['\\bsecret-\\d+\\b'],
+      whitelist: ['player@example.test'],
+    }
+    const found = detect('Dragon appears player@example.test secret-42 OTP 1234', policy)
+    expect(found.map(f => [f.kind, f.value])).toEqual([
+      ['custom', 'Dragon'], ['custom', 'secret-42'], ['otp', '1234'],
+    ])
+  })
+  it('lets whitelist keywords override built-in and custom detections', () => {
+    const policy = { ...presets.gaming, blacklist: ['dragon'], whitelist: ['DRAGON', '1234'] }
+    expect(detect('Dragon OTP 1234', policy)).toEqual([])
+    expect(detect('player@example.test', { ...presets.gaming, whitelistRegex: ['@example\\.test$'] })).toEqual([])
+  })
+  it('respects a custom entropy threshold', () => {
+    const text = 'token a1B2c3D4e5F6g7H8'
+    expect(detect(text, { enabled: ['entropy'], entropyThreshold: 4.5 })).toEqual([])
+    expect(detect(text, { enabled: ['entropy'], entropyThreshold: 3.7 })).toHaveLength(1)
   })
   it('calculates Shannon entropy in bits per symbol', () => {
     expect(entropy('aabb')).toBe(1)
@@ -50,7 +76,11 @@ describe('OCR region detectors', () => {
   })
 })
 it('loads a custom JSON policy', () => {
-  expect(parseCustomPolicy('{"enabled":["otp"],"whitelist":["1234"]}').whitelist).toEqual(['1234'])
+  const policy = parseCustomPolicy('{"enabled":["otp"],"blacklist":["dragon"],"entropyThreshold":4.2}')
+  expect(policy.whitelist).toBeUndefined()
+  expect(policy.blacklist).toEqual(['dragon'])
+  expect(policy.entropyThreshold).toBe(4.2)
 })
 it.each(['null', '{}', '{"enabled":["typo"]}', '{"enabled":["otp","otp"]}', '{"enabled":[],"whitelist":[1]}',
-  '{"enabled":[],"extra":true}'])('rejects invalid policy %s', json => expect(() => parseCustomPolicy(json)).toThrow())
+  '{"enabled":[],"extra":true}', '{"enabled":[],"blacklistRegex":["["]}',
+  '{"enabled":[],"confidenceThreshold":2}'])('rejects invalid policy %s', json => expect(() => parseCustomPolicy(json)).toThrow())

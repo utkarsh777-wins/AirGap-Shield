@@ -1,6 +1,6 @@
 import { type Policy, type RiskKind } from './policy'
 
-export interface Finding { kind: RiskKind; value: string; start: number; end: number }
+export interface Finding { kind: RiskKind | 'custom'; value: string; start: number; end: number }
 interface Rule {
   kind: RiskKind
   pattern: RegExp
@@ -19,7 +19,22 @@ export function entropy(value: string): number {
   return bits
 }
 
+function validCard(value: string) {
+  const digits = value.replace(/\D/g, '')
+  if (/^(\d)\1+$/.test(digits)) return false
+  let sum = 0
+  for (let i = 0; i < digits.length; i++) {
+    let n = Number(digits[digits.length - 1 - i])
+    if (i % 2) n = n * 2 > 9 ? n * 2 - 9 : n * 2
+    sum += n
+  }
+  return sum % 10 === 0
+}
+
 const rules: Rule[] = [
+  { kind: 'credit-card', pattern: /(?<!\d[ -]?)(?:\d[ -]?){12,18}\d(?![ -]?\d)/g, accept: validCard },
+  { kind: 'call-banner', pattern: /\b(?:incoming (?:phone |video |voice )?call|calling you|caller id)\b/gi },
+  { kind: 'discord-token', pattern: /\b(?:mfa\.[\w-]{30,}|[\w-]{23,28}\.[\w-]{6}\.[\w-]{24,})\b/g },
   { kind: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g },
   { kind: 'api-key', pattern: /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b|(?:sk-|ghp_|AIza)[A-Za-z0-9_-]{8,})/g },
   { kind: 'env', pattern: /\b[A-Z_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_0-9]*\s*=\s*["']?(?<value>[^\s"'#]+)/gi },
@@ -36,23 +51,36 @@ const rules: Rule[] = [
     accept: value => { try { return !!new URL('http://[' + value + ']').hostname } catch { return false } } },
   { kind: 'phone', pattern: /(?<!\d)(?:\+91[ -]?)?[6-9]\d{4}[ -]?\d{5}\b/g },
   { kind: 'dob', pattern: /\b(?:dob|birth(?:day)?|date of birth)\s*[:=-]?\s*(?<value>(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}))\b/gi },
-  { kind: 'entropy', pattern: /[A-Za-z0-9_+/=-]{16,}/g,
-    accept: value => entropy(value) >= 3.7 },
+  { kind: 'entropy', pattern: /[A-Za-z0-9_+/=-]{16,}/g },
 ]
 
 export function detect(text: string, policy: Policy): Finding[] {
   const findings: Finding[] = []
-  const allowed = new Set(policy.whitelist)
+  const spans = (keywords: readonly string[] = [], patterns: readonly string[] = []) => {
+    const result: { start: number; end: number; value: string }[] = []
+    for (const pattern of [...keywords.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), ...patterns]) {
+      for (const match of text.matchAll(new RegExp(pattern, 'gi'))) {
+        if (match[0]) result.push({ start: match.index!, end: match.index! + match[0].length, value: match[0] })
+      }
+    }
+    return result
+  }
+  const allowed = spans(policy.whitelist, policy.whitelistRegex)
+  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && a.end > b.start
   for (const rule of rules) {
     if (!policy.enabled.includes(rule.kind)) continue
     for (const match of text.matchAll(rule.pattern)) {
       const value = match.groups?.value ?? match[0]
       const start = match.index! + match[0].lastIndexOf(value)
       const end = start + value.length
+      if (rule.kind === 'entropy' && entropy(value) < (policy.entropyThreshold ?? 3.7)) continue
       if (rule.accept && !rule.accept(value)) continue
       if (findings.some(f => start < f.end && end > f.start)) continue
       findings.push({ kind: rule.kind, value, start, end })
     }
   }
-  return findings.filter(f => !allowed.has(f.value)).sort((a, b) => a.start - b.start)
+  for (const match of spans(policy.blacklist, policy.blacklistRegex)) {
+    if (!findings.some(f => overlaps(f, match))) findings.push({ ...match, kind: 'custom' })
+  }
+  return findings.filter(f => !allowed.some(a => overlaps(f, a))).sort((a, b) => a.start - b.start)
 }

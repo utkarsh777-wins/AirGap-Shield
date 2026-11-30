@@ -35,3 +35,11 @@ Verification passed. TypeScript, 61 Vitest tests, and the production PWA build. 
 ## M6 · Final verification and handoff
 
 The final sequential gate passed on Node 24.20.0. TypeScript reported no errors, all 61 tests passed across four files, and Vite generated the production worker and service worker with a 364.28 KiB precache. The morning report includes commit references, repeatable launch commands, acceptance steps and the remaining human integration decisions.
+
+## M7 · Broadcast-studio redesign
+
+The interface now uses the deep-obsidian `#090b0e` / charcoal `#12161c` broadcast palette with ochre `#d4a359` actions, a compact 52 px header, a centred source switcher, monospace FPS/scan/mask telemetry, and a floating stage dock. The right rail starts with Gaming / Work / Content Studio cards, then either the distraction-free black/white rule chips or the full Content Studio controls. A collapsible drawer lists live regions with Lock/Unblur actions and a sanitized audit trail that records only action, category, mode, source and time; raw OCR text and custom rule values never enter the log. `src/components/icons.ts` centralises every Lucide icon, and no raw emoji remain in the UI.
+
+The risk presets are now `gaming`, `work` and `studio`. `work` adds payment cards, call banners, faces and an NSFW/sensitive hook; `studio` enables every category and exposes entropy/confidence thresholds, regex rules and JSON import/export. Custom blacklist keywords match case-insensitively and whitelist keywords override both built-in and custom findings. Mock fixtures, worker tests and policy tests were updated for the new modes, with added coverage for custom overrides and audit sanitisation.
+
+Performance fixes include a 1280×720/30 fps `getUserMedia` cap, a real-time local preview that never consumes the safety buffer, a downscale/upscale mask blur that only samples masked rectangles, pooled capture canvases with explicit cleanup, and a 50 MiB Workbox precache ceiling for future local model weights. The browser pass confirmed zero horizontal overflow at a true 390 px viewport and no console errors while switching modes, revealing a region and downloading the audit trail. Verification passed with TypeScript, 75 Vitest tests across five files, and the production PWA build.

@@ -11,7 +11,7 @@ const adapters = { mock: MockPerceptionAdapter, paddle: OnnxPaddleAdapter, face:
 
 export class Scanner {
   private adapter?: PerceptionAdapter
-  private policy: Policy = presets.gamer
+  private policy: Policy = presets.gaming
 
   async handle(request: Request): Promise<Response | undefined> {
     try {
@@ -31,8 +31,10 @@ export class Scanner {
       if (!this.adapter) throw new Error('Initialize the perception adapter before scanning.')
       const start = performance.now()
       const regions: Region[] = []
-      for (const { text, type, id, x, y, w, h } of await this.adapter.scan(request.frame)) {
-        const label = type === 'face' ? 'face' : detect(text, this.policy)[0]?.kind
+      for (const { text, type, confidence = 1, id, x, y, w, h } of await this.adapter.scan(request.frame)) {
+        if (confidence < (this.policy.confidenceThreshold ?? 0)) continue
+        const label = type === 'text' ? detect(text, this.policy)[0]?.kind :
+          this.policy.enabled.includes(type) ? type : undefined
         if (label) regions.push({ id, x, y, w, h, label })
       }
       return { type: 'SCAN_RESULT', timestamp: request.frame.timestamp, regions, latency: performance.now() - start }

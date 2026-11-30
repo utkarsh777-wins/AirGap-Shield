@@ -8,11 +8,11 @@ export default defineConfig({
     manifest: {
       name: 'AirGap Shield', short_name: 'AirGap Shield',
       description: 'Local screen redaction studio', display: 'standalone',
-      start_url: './', background_color: '#0b0d10', theme_color: '#0b0d10',
+      start_url: './', background_color: '#090b0e', theme_color: '#090b0e',
       icons: [192, 512].map(size => ({
         src: './shield-' + size + '.png', sizes: size + 'x' + size, type: 'image/png',
       })),
     },
-    workbox: { globPatterns: ['**/*.{html,js,css,woff2,png,svg,webmanifest}'] },
+    workbox: { maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, globPatterns: ['**/*.{html,js,css,woff2,png,svg,webmanifest,onnx,wasm,task,bin}'] },
   })],
 })

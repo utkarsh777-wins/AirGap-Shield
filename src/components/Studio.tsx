@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { ShieldCheck, Shield, SlidersHorizontal, MonitorPlay, Camera, AppWindow, ChevronDown, Gamepad2, Code2, ContactRound, Layers, Info, BellRing, Square, Grid2X2, Blend, HardDrive, WifiOff, ScanLine } from 'lucide-react'
-import { Monitor } from './Monitor'
-import { useSource } from './useSource'
-import type { Preset } from '../core/policy'
 import type { Rect, Region } from '../core/boxTracker'
-import type { Delay } from '../core/ringBuffer'
-import type { Source, Style } from '../store/session'
+import type { AuditAction, AuditEntry } from '../core/audit'
+import { auditEntry } from '../core/audit'
+import { presets, type Policy, type Preset } from '../core/policy'
+import type { Settings, Source, Style } from '../store/session'
+import { WIDTH, HEIGHT } from '../adapters/mockScene'
+import { Monitor } from './Monitor'
+import { PolicyControls, downloadJson } from './PolicyControls'
+import { RegionDrawer } from './RegionDrawer'
+import { useMonitor } from './useMonitor'
+import { useSource } from './useSource'
+import { icons as I } from './icons'
 
-const presetChoices = [
-  { value: 'gamer', label: 'Gamer', icon: Gamepad2 },
-  { value: 'developer', label: 'Dev', icon: Code2 },
-  { value: 'id-card', label: 'ID Card', icon: ContactRound },
+const modeChoices = [
+  { value: 'gaming', label: 'Gaming', icon: I.Gamepad2, blurb: 'Masks OTPs, IP addresses and player identifiers while leaving scores, timers and HUD readouts alone.' },
+  { value: 'work', label: 'Work', icon: I.Briefcase, blurb: 'Masks credentials, identity documents, payment data, call banners, faces and sensitive overlays.' },
+  { value: 'studio', label: 'Content Studio', icon: I.SlidersHorizontal, blurb: 'Full manual control: every category, threshold, regex rule and policy file is editable.' },
 ] as const
-const styleChoices = [
-  { value: 'blur', label: 'Blur', icon: Blend },
-  { value: 'pixelate', label: 'Pixelate', icon: Grid2X2 },
-  { value: 'solid', label: 'Solid', icon: Square },
+
+const sourceChoices = [
+  { value: 'webcam', label: 'Webcam', icon: I.Camera },
+  { value: 'screen', label: 'Screen Capture', icon: I.Monitor },
+  { value: 'mock', label: 'Demo Feed', icon: I.PlaySquare },
 ] as const
-const descriptions = {
-  gamer: 'Masks OTPs, IP addresses, email and player handles.',
-  developer: 'Masks credentials, tokens and environment secrets.',
-  'id-card': 'Masks identity numbers, phone numbers and dates of birth.',
-}
 
 function LocalStatus() {
   const [offline, setOffline] = useState(false)
@@ -30,84 +31,239 @@ function LocalStatus() {
     let active = true
     const update = () => setOffline(!navigator.onLine)
     update()
-    window.addEventListener('online',update); window.addEventListener('offline',update)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
     if (navigator.serviceWorker) void navigator.serviceWorker.ready.then(() => { if (active) setCached(true) })
-    return () => { active = false; window.removeEventListener('online',update); window.removeEventListener('offline',update) }
+    return () => {
+      active = false
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
   }, [])
-  return <span className="local-badge">{offline ? <WifiOff/> : <HardDrive/>}{offline ? 'Offline' : cached ? 'Offline ready' : 'Local session'}</span>
+  return <span className={'status-pill' + (offline ? ' offline' : '')}
+    title={cached ? 'App shell cached for offline use' : 'Registering the offline cache'}>
+    {offline ? <I.WifiOff/> : <I.Shield/>}{offline ? 'Offline' : 'Offline Ready'}
+  </span>
 }
 
 export function Studio() {
   const capture = useSource()
-  const [preset, setPreset] = useState<Preset>('gamer')
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [mode, setMode] = useState<Preset>('gaming')
+  const [policy, setPolicy] = useState<Policy>({ ...presets.gaming })
   const [style, setStyle] = useState<Style>('blur')
-  const [delay, setDelay] = useState<Delay>(1000)
+  const [delay, setDelay] = useState(1000)
+  const [intensity, setIntensity] = useState(42)
+  const [interval, setInterval] = useState(180)
   const [zones, setZones] = useState<Region[]>([])
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
   const [popupUntil, setPopupUntil] = useState(0)
+  const [audit, setAudit] = useState<AuditEntry[]>([])
+  const [toast, setToast] = useState('')
+  const [broadcasting, setBroadcasting] = useState(false)
   const nextZone = useRef(0)
-  const [generation, setGeneration] = useState(0)
-  const changeSource = (source: Source) => {
-    setZones([]); setRevealed(new Set()); setPopupUntil(0); setGeneration(n => n+1)
-    void capture.select(source)
-  }
-  // Scope visible overrides to the chosen feed, including browser-ended captures.
-  useEffect(() => { setZones([]); setRevealed(new Set()); setPopupUntil(0) }, [capture.source])
+  const seen = useRef(new Set<string>())
+  const policyRef = useRef(policy)
+  const broadcast = useRef<Window | null>(null)
+
+  const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, popupUntil }
+  const { stats, state, output, projector } = useMonitor(canvas, capture.source, capture.video, settings)
+
+  const appendAudit = (action: AuditAction, label: string, nextMode: Preset = mode, nextSource: Source = capture.source) =>
+    setAudit(previous => [...previous, auditEntry(action, label, nextMode, nextSource)].slice(-200))
+
+  const lastSource = useRef(capture.source)
+  useEffect(() => {
+    setZones([])
+    setRevealed(new Set())
+    setPopupUntil(0)
+    seen.current.clear()
+    if (lastSource.current !== capture.source) {
+      lastSource.current = capture.source
+      setAudit(previous => [...previous, auditEntry('source changed', 'session', mode, capture.source)].slice(-200))
+    }
+  }, [capture.source]) // mode is intentionally read at the moment the source changes
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 4200)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
   useEffect(() => {
     if (!popupUntil) return
-    const t = window.setTimeout(() => setPopupUntil(0),Math.max(0,popupUntil-performance.now()))
-    return () => clearTimeout(t)
+    const timer = window.setTimeout(() => setPopupUntil(0), Math.max(0, popupUntil - performance.now()))
+    return () => window.clearTimeout(timer)
   }, [popupUntil])
-  const toggle = (id: string) => setRevealed(prev => {
-    const next = new Set(prev)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return next
-  })
-  const addZone = (r: Rect) => {
-    const id = 'manual-' + ++nextZone.current
-    setZones(prev => [...prev,{ ...r, id, label: 'manual' }])
+
+  useEffect(() => {
+    const detectable = stats.regions.filter(region => region.label !== 'manual')
+    const fresh = detectable.filter(region => !seen.current.has(region.id))
+    seen.current = new Set(detectable.map(region => region.id))
+    if (!fresh.length) return
+    setAudit(previous => [...previous, ...fresh.map(region => auditEntry('detected', region.label, mode, capture.source))].slice(-200))
+  }, [stats.regions, mode, capture.source])
+
+  useEffect(() => () => {
+    projector.current = null
+    broadcast.current?.close()
+  }, [projector])
+
+  const chooseMode = (next: Preset) => {
+    if (next === mode) return
+    const nextPolicy = { ...presets[next] }
+    setMode(next)
+    policyRef.current = nextPolicy
+    setPolicy(nextPolicy)
+    setRevealed(new Set())
+    seen.current.clear()
+    appendAudit('policy changed', 'session', next)
+    if (next === 'studio') setToast('Content Studio unlocked every category, threshold and rule.')
   }
-  const SourceIcon = { mock: MonitorPlay, webcam: Camera, screen: AppWindow }[capture.source]
+
+  const changePolicy = (next: Policy) => {
+    const previous = policyRef.current
+    const structural = next.enabled.length !== previous.enabled.length
+      || next.enabled.some(kind => !previous.enabled.includes(kind))
+      || (['blacklist', 'whitelist', 'blacklistRegex', 'whitelistRegex'] as const)
+        .some(list => (next[list] ?? []).join('\u0000') !== (previous[list] ?? []).join('\u0000'))
+    policyRef.current = next
+    setPolicy(next)
+    if (structural) appendAudit('policy changed', 'session')
+  }
+
+  const changeSource = (next: Source) => {
+    if (next === capture.source) return
+    setZones([])
+    setRevealed(new Set())
+    setPopupUntil(0)
+    seen.current.clear()
+    void capture.select(next)
+  }
+
+  const toggleRegion = (region: Region) => {
+    const reveal = !revealed.has(region.id)
+    setRevealed(previous => {
+      const next = new Set(previous)
+      if (reveal) next.add(region.id)
+      else next.delete(region.id)
+      return next
+    })
+    appendAudit(reveal ? 'unblurred' : 'locked', region.label)
+  }
+
+  const addZone = (area: Rect) => {
+    const id = 'manual-' + ++nextZone.current
+    setZones(previous => [...previous, { ...area, id, label: 'manual' }])
+    appendAudit('locked', 'manual')
+  }
+
+  const clearZones = () => {
+    if (!zones.length) return
+    setZones([])
+    appendAudit('cleared', 'manual')
+  }
+
+  const toggleBuffer = () => setDelay(previous => previous > 0 ? 0 : 1000)
+
+  const copySafeFrame = async () => {
+    const frame = output.current
+    if (!frame) { setToast('The safe output is still starting.'); return }
+    try {
+      const blob = await new Promise<Blob | null>(resolve => frame.toBlob(resolve, 'image/png'))
+      if (!blob || !navigator.clipboard?.write) throw new Error('Clipboard images unavailable')
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      setToast('Safe frame copied to the clipboard.')
+    } catch {
+      setToast('Image clipboard access is unavailable here. Use Broadcast Output instead.')
+    }
+  }
+
+  const openBroadcast = () => {
+    if (broadcast.current && !broadcast.current.closed) { broadcast.current.focus(); return }
+    const win = window.open('', 'airgap-broadcast', 'popup=yes,width=1024,height=620')
+    if (!win) { setToast('Allow pop-ups to open the Broadcast Output window.'); return }
+    win.document.title = 'AirGap Shield · Broadcast Output'
+    win.document.body.style.cssText = 'margin:0;background:#090b0e;display:grid;place-items:center;height:100vh;overflow:hidden'
+    const stage = win.document.createElement('canvas')
+    stage.width = WIDTH
+    stage.height = HEIGHT
+    stage.setAttribute('aria-label', 'AirGap Shield broadcast output')
+    stage.style.cssText = 'display:block;width:100vw;height:56.25vw;max-width:177.78vh;max-height:100vh;background:#090b0e'
+    win.document.body.replaceChildren(stage)
+    projector.current = stage
+    broadcast.current = win
+    setBroadcasting(true)
+    win.addEventListener('beforeunload', () => {
+      if (projector.current === stage) projector.current = null
+      broadcast.current = null
+      setBroadcasting(false)
+    })
+    setToast('Broadcast Output is live in the new window.')
+  }
+
+  const downloadAudit = () => downloadJson('airgap-audit-log.json', audit)
+  const activeMasks = stats.regions.filter(region => !revealed.has(region.id)).length
+
   return <>
     <header className="topbar"><div className="top-inner">
-      <div className="brand"><div className="brand-mark"><ShieldCheck/></div><span>AirGap <b>Shield</b></span></div>
-      <span className="studio-label">Studio</span>
-      <div className="header-right"><span className="processing"><i/>On-device processing</span><LocalStatus/></div>
+      <div className="brand">
+        <span className="brand-mark"><I.Shield/></span>
+        <span className="brand-title">AirGap <b>Shield</b></span>
+        <LocalStatus/>
+      </div>
+      <div className="header-center">
+        <div className="source-switch" role="group" aria-label="Input source">
+          {sourceChoices.map(({ value, label, icon: Icon }) =>
+            <button key={value} aria-pressed={capture.source === value} onClick={() => changeSource(value)}>
+              <Icon/><span className="source-label">{label}</span>
+            </button>)}
+        </div>
+      </div>
+      <div className="header-right">
+        <div className="telemetry" aria-label="Live telemetry">
+          <span><span className="telemetry-label">FPS</span><strong>{stats.fps}</strong></span>
+          <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
+          <span className="masks-metric"><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
+        </div>
+        <button className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
+          <I.Radio/><span className="broadcast-label">{broadcasting ? 'Output Live' : 'Broadcast Output'}</span>
+        </button>
+      </div>
     </div></header>
     <main className="workspace">
-      <div className="page-title"><div><h1>Redaction studio</h1><p>Inspect your feed and mask sensitive information in real time.</p></div></div>
-      {capture.notice && <div role="status" className="notice"><Info/>{capture.notice}</div>}
-      <div className="studio-grid">
-        <Monitor key={generation + capture.source} source={capture.source} video={capture.video}
-          settings={{ style, delay, preset, zones, revealed, popupUntil }} toggle={toggle} addZone={addZone}/>
-        <aside className="panel controls">
-          <div className="panel-head"><h2><SlidersHorizontal/>Studio controls</h2></div>
-          <div className="control-group">
-            <label htmlFor="source">Input source</label>
-            <div className="select-wrap"><SourceIcon/><select id="source" value={capture.source} onChange={e => changeSource(e.target.value as Source)}>
-              <option value="mock">Mock Demo Feed</option><option value="webcam">Webcam</option><option value="screen">Screen Capture</option>
-            </select><ChevronDown/></div>
-            <p>{capture.source === 'mock' ? 'Simulated feed with sample sensitive data.' : 'Manual redaction only. Drag to cover sensitive areas.'}</p>
-          </div>
-          <div className="control-group"><h3 id="preset-label">Policy preset</h3>
-            <div className="segmented" role="group" aria-labelledby="preset-label">{presetChoices.map(({value,label,icon: Icon}) =>
-              <button key={value} aria-pressed={preset === value} onClick={() => { setPreset(value); setRevealed(new Set()) }}><Icon/>{label}</button>)}</div>
-            <p>{descriptions[preset]}</p>
-          </div>
-          <div className="control-group"><h3 id="style-label">Redaction style</h3>
-            <div className="segmented" role="group" aria-labelledby="style-label">{styleChoices.map(({value,label,icon: Icon}) =>
-              <button key={value} aria-pressed={style === value} onClick={() => setStyle(value)}><Icon/>{label}</button>)}</div>
-          </div>
-          <div className="control-group"><div className="switch-row"><h3><Layers/>Safety buffer</h3>
-            <button className="switch" type="button" role="switch" aria-checked={delay === 1000} aria-label="1-second safety buffer" onClick={() => setDelay(delay ? 0 : 1000)}><span/></button></div>
-            <p>Delay output by one second to give scans time to finish.</p>
-          </div>
-          {capture.source === 'mock' && <div className="control-group simulation"><h3><BellRing/>Demo trigger</h3><p>Inject a six-second OTP popup into the Gamer feed.</p>
-            <button className="simulate" onClick={() => { setPreset('gamer'); setPopupUntil(performance.now()+6000) }}><ScanLine/>{popupUntil ? 'Trigger OTP again' : 'Simulate OTP popup'}</button></div>}
+      {(capture.notice || toast) && <div role="status" className="notice"><I.CircleHelp/>{capture.notice || toast}</div>}
+      <div className="studio-layout">
+        <Monitor canvas={canvas} settings={settings} telemetry={stats} state={state} regions={stats.regions}
+          toggle={toggleRegion} addZone={addZone} onStyle={setStyle} onBuffer={toggleBuffer}
+          onClearZones={clearZones} onCopyFrame={() => void copySafeFrame()}/>
+        <aside className="rail" aria-label="Protection controls">
+          <section className="rail-card">
+            <div className="rail-section">
+              <div className="rail-title"><h2><I.SlidersHorizontal/>What are you using this for?</h2></div>
+              <div className="mode-switcher" role="group" aria-label="Protection mode">
+                {modeChoices.map(({ value, label, icon: Icon, blurb }) =>
+                  <button key={value} className="mode-card" aria-pressed={mode === value} title={blurb} onClick={() => chooseMode(value)}>
+                    <Icon/><span>{label}</span>
+                  </button>)}
+              </div>
+              <p className="mode-blurb">{modeChoices.find(choice => choice.value === mode)?.blurb}</p>
+              {mode === 'gaming' && capture.source === 'mock' && <div className="file-actions">
+                <button onClick={() => setPopupUntil(performance.now() + 6000)}><I.BellRing/>{popupUntil ? 'Trigger OTP again' : 'Simulate OTP popup'}</button>
+              </div>}
+            </div>
+          </section>
+          <section className="rail-card">
+            <PolicyControls preset={mode} policy={policy} change={changePolicy}
+              intensity={intensity} setIntensity={setIntensity}
+              interval={interval} setInterval={setInterval}
+              delay={delay} setDelay={setDelay}/>
+          </section>
+          <RegionDrawer regions={stats.regions} revealed={revealed} audit={audit}
+            toggle={toggleRegion} download={downloadAudit}/>
         </aside>
       </div>
-      <footer><Shield/><span>Frames stay on this device.</span></footer>
+      <p className="workspace-foot"><I.Shield/>Frames stay on this device. Raw secrets never enter the audit log.</p>
     </main>
   </>
 }

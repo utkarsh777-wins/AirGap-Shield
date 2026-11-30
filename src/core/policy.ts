@@ -1,34 +1,51 @@
-export const kinds = ['aadhaar', 'pan', 'upi', 'otp', 'ipv4', 'ipv6', 'email', 'discord', 'jwt', 'api-key', 'env', 'entropy', 'phone', 'dob'] as const
+export const kinds = ['aadhaar', 'pan', 'upi', 'otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token', 'jwt', 'api-key', 'env', 'entropy', 'phone', 'dob', 'credit-card', 'call-banner', 'face', 'nsfw-sensitive'] as const
 export type RiskKind = typeof kinds[number]
-export interface Policy {
+export type RuleList = 'blacklist' | 'whitelist' | 'blacklistRegex' | 'whitelistRegex'
+export interface Policy extends Partial<Record<RuleList, readonly string[]>> {
   enabled: readonly RiskKind[]
-  whitelist?: readonly string[]
+  entropyThreshold?: number
+  confidenceThreshold?: number
 }
 
 export const presets = {
-  gamer: { enabled: ['otp', 'ipv4', 'ipv6', 'discord', 'email', 'upi'] },
-  developer: { enabled: ['api-key', 'jwt', 'env', 'entropy', 'email', 'ipv4', 'ipv6'] },
-  'id-card': { enabled: ['aadhaar', 'pan', 'phone', 'dob', 'upi'] },
+  gaming: { enabled: ['otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token'] },
+  work: { enabled: ['api-key', 'jwt', 'env', 'entropy', 'aadhaar', 'pan', 'upi', 'credit-card', 'phone', 'dob', 'call-banner', 'face', 'nsfw-sensitive'], whitelist: ['localhost', '127.0.0.1'] },
+  studio: { enabled: kinds },
 } as const satisfies Record<string, Policy>
 export type Preset = keyof typeof presets
 
+const listSchema = { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 256 } }
 export const customPolicySchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   type: 'object', additionalProperties: false, required: ['enabled'],
   properties: {
     enabled: { type: 'array', uniqueItems: true, items: { enum: kinds } },
-    whitelist: { type: 'array', items: { type: 'string' } },
+    blacklist: listSchema, whitelist: listSchema, blacklistRegex: listSchema, whitelistRegex: listSchema,
+    entropyThreshold: { type: 'number', minimum: 0, maximum: 8 },
+    confidenceThreshold: { type: 'number', minimum: 0, maximum: 1 },
   },
 } as const
 
 export function parseCustomPolicy(json: string): Policy {
-  const value: unknown = JSON.parse(json)
-  if (!value || typeof value !== 'object' || !('enabled' in value)
-    || Object.keys(value).some(key => !['enabled', 'whitelist'].includes(key))
-    || !Array.isArray(value.enabled) || !value.enabled.every(k => kinds.includes(k))
+  const value = JSON.parse(json)
+  if (!value || typeof value !== 'object' || !Array.isArray(value.enabled)
+    || !value.enabled.every((kind: RiskKind) => kinds.includes(kind))
     || new Set(value.enabled).size !== value.enabled.length
-    || ('whitelist' in value && (!Array.isArray(value.whitelist) || !value.whitelist.every(s => typeof s === 'string')))) {
-    throw new Error('Supply an enabled list of unique detector names and an optional whitelist of exact values.')
+    || Object.keys(value).some(key => !Object.hasOwn(customPolicySchema.properties, key))) {
+    throw new Error('Use a policy object with unique, supported detector names in “enabled”.')
   }
-  return value as Policy
+  for (const list of ['blacklist', 'whitelist', 'blacklistRegex', 'whitelistRegex'] as const) {
+    if (!(list in value)) continue
+    if (!Array.isArray(value[list]) || value[list].length > 64) throw new Error('Each rule list supports up to 64 entries.')
+    for (const item of value[list]) {
+      if (typeof item !== 'string' || !item.trim() || item.length > 256) throw new Error('Rules must contain 1–256 characters.')
+      if (list.endsWith('Regex')) new RegExp(item, 'gi')
+    }
+  }
+  for (const [key, maximum] of [['entropyThreshold', 8], ['confidenceThreshold', 1]] as const) {
+    if (key in value && (!Number.isFinite(value[key]) || value[key] < 0 || value[key] > maximum)) {
+      throw new Error(key + ' must be between 0 and ' + maximum + '.')
+    }
+  }
+  return value
 }
