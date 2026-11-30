@@ -10,6 +10,17 @@ export class MediaPipeFaceAdapter implements PerceptionAdapter {
 
   async init(): Promise<void> {
     const vision = await FilesetResolver.forVisionTasks(WASM_ROOT)
+    // The local Emscripten loader needs an explicit export in module workers.
+    // Restore the factory on every init because MediaPipe clears it after use.
+    const loader = await import(/* @vite-ignore */ vision.wasmLoaderPath)
+    const runtime = self as typeof self & { ModuleFactory: unknown; Module: object }
+    runtime.ModuleFactory = loader.default
+    runtime.Module = {
+      printErr: (message: string) => {
+        if (message.startsWith('INFO:')) console.info(message)
+        else console.error(message)
+      },
+    }
     this.detector = await FaceDetector.createFromOptions(vision, {
       baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' },
       runningMode: 'IMAGE',

@@ -50,6 +50,9 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     output.current = program
     const out = program.getContext('2d')!
     const scratch = document.createElement('canvas')
+    const scanCanvas = document.createElement('canvas')
+    scanCanvas.width = 640
+    scanCanvas.height = 640 * HEIGHT / WIDTH
     const ring = new FrameRing<Snapshot>(48, latest.current.delay)
     const pool: HTMLCanvasElement[] = []
     const captureWidth = window.innerWidth < 700 ? 480 : 640
@@ -102,7 +105,9 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       if (submittedVersion !== version) return
       latency = data.latency
       scannedPopup = submittedPopup
-      tracker.update(data.timestamp, data.regions)
+      // Real inference can outlast the tracker retention window. Start the
+      // display lifetime when results arrive so fresh masks remain visible.
+      tracker.update(performance.now(), data.regions)
     }
     const adapters: AdapterName[] = source === 'mock' ? ['mock'] : ['paddle', 'face']
     send({ type: 'INIT', adapters, policy })
@@ -137,11 +142,24 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       }
       const popup = s.popupUntil > now
       const demo = source === 'mock' ? { preset, popup } : undefined
-      if (ready && !pending && (now - lastScan >= s.interval || submittedPopup !== popup)) {
+      if (ready && !pending && (!video || video.readyState >= 2) && (now - lastScan >= s.interval || submittedPopup !== popup)) {
         lastScan = now; submittedPopup = popup; submittedVersion = version; pending = true
-        send({ type: 'SCAN_FRAME', frame: { timestamp: now, demo } })
+        if (video) {
+          drawVideo(scanCanvas.getContext('2d')!, video)
+          void createImageBitmap(scanCanvas).then(bitmap => {
+            if (failed) { bitmap.close(); return }
+            try {
+              worker.postMessage({ type: 'SCAN_FRAME', frame: { timestamp: now, bitmap } } satisfies Request, [bitmap])
+            } catch (error) {
+              bitmap.close()
+              throw error
+            }
+          }).catch(() => {
+            if (!failed) stop('Could not scan this feed. Switch sources to retry.')
+          })
+        } else send({ type: 'SCAN_FRAME', frame: { timestamp: now, demo } })
       }
-      if (pending && now - lastScan > 3000) { stop('Scan timed out. Edit the rule and restart the source.'); return }
+      if (pending && now - lastScan > 25_000) { stop('Scan timed out. Edit the rule and restart the source.'); return }
       if (video && video.readyState < 2) return
       if (demo && scannedPopup !== popup) return
       try {
@@ -191,13 +209,14 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     }
     raf = requestAnimationFrame(tick)
     return () => {
+      failed = true
       cancelAnimationFrame(raf)
       worker.terminate()
       ring.clear()
       for (const pixels of pool) pixels.width = pixels.height = 0
       resetOutput()
       output.current = null
-      program.width = scratch.width = 0
+      program.width = scratch.width = scanCanvas.width = 0
       c.clearRect(0, 0, WIDTH, HEIGHT)
       visible.current = []
     }

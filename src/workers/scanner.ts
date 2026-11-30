@@ -61,7 +61,10 @@ export class Scanner {
       const active = this.adapters.filter(({ name }) => name !== 'face' || this.policy.enabled.includes('face'))
       const results = await Promise.allSettled(active.map(({ adapter }) => adapter.scan(request.frame)))
       for (const result of results) {
-        if (result.status === 'rejected') continue
+        if (result.status === 'rejected') {
+          console.error('Perception adapter scan failed', result.reason)
+          continue
+        }
         for (const { text, type, confidence = 1, id, x, y, w, h } of result.value) {
           if (confidence < (this.policy.confidenceThreshold ?? 0)) continue
           const label = type === 'text' ? detect(text, this.policy)[0]?.kind :

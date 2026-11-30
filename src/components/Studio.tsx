@@ -228,7 +228,7 @@ export function Studio() {
       <div className="header-center">
         <div className="source-switch" role="group" aria-label="Input source">
           {sourceChoices.map(({ value, label, icon: Icon }) =>
-            <button key={value} aria-pressed={capture.source === value} onClick={() => changeSource(value)}>
+            <button key={value} aria-label={label} aria-pressed={capture.source === value} onClick={() => changeSource(value)}>
               <Icon/><span className="source-label">{label}</span>
             </button>)}
         </div>
@@ -242,7 +242,7 @@ export function Studio() {
           <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
           <span className="masks-metric"><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
         </div>
-        <button className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
+        <button aria-label={broadcasting ? 'Output Live' : 'Broadcast Output'} className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
           <I.Radio/><span className="broadcast-label">{broadcasting ? 'Output Live' : 'Broadcast Output'}</span>
         </button>
       </div>
