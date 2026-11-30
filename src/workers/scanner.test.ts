@@ -5,7 +5,7 @@ import { MockPerceptionAdapter } from '../adapters/MockPerceptionAdapter'
 
 it.each(Object.keys(presets) as Preset[])('detects mock %s fields through the worker protocol', async preset => {
   const worker = new Scanner()
-  expect(await worker.handle({ type: 'INIT', adapter: 'mock', policy: presets[preset] })).toEqual({ type: 'READY' })
+  expect(await worker.handle({ type: 'INIT', adapter: 'mock', policy: presets[preset] })).toMatchObject({ type: 'READY', aiActive: false })
   const result = await worker.handle({ type: 'SCAN_FRAME', frame: { timestamp: 42, demo: { preset, popup: false } } })
   expect(result?.type).toBe('SCAN_RESULT')
   if (result?.type === 'SCAN_RESULT') {
@@ -35,10 +35,13 @@ it('applies custom blacklist and whitelist rules in the worker', async () => {
 it('never fabricates OCR results on a live input', async () => {
   expect(await new MockPerceptionAdapter().scan({ timestamp: 0 })).toEqual([])
 })
-it.each(['paddle', 'face'] as const)('reports unavailable %s adapter and closes rejected frames', async adapter => {
+it.each(['paddle', 'face'] as const)('falls back cleanly when %s models are unavailable', async adapter => {
   const scanner = new Scanner()
-  expect(await scanner.handle({ type: 'INIT', adapter, policy: presets.gaming })).toMatchObject({ type: 'ERROR' })
+  expect(await scanner.handle({ type: 'INIT', adapter, policy: presets.gaming })).toMatchObject({
+    type: 'READY', aiActive: false, adapters: [expect.objectContaining({ name: adapter, ok: false })],
+  })
   const bitmap = { close: vi.fn() }
-  expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 1, bitmap: bitmap as unknown as ImageBitmap } })).toMatchObject({ type: 'ERROR' })
+  expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 1, bitmap: bitmap as unknown as ImageBitmap } }))
+    .toMatchObject({ type: 'SCAN_RESULT', regions: [] })
   expect(bitmap.close).toHaveBeenCalledOnce()
 })

@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  worker: { format: 'es' },
   plugins: [react(), VitePWA({
     registerType: 'autoUpdate',
     manifest: {
@@ -13,6 +14,9 @@ export default defineConfig({
         src: './shield-' + size + '.png', sizes: size + 'x' + size, type: 'image/png',
       })),
     },
-    workbox: { maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, globPatterns: ['**/*.{html,js,css,woff2,png,svg,webmanifest,onnx,wasm,task,bin}'] },
+    workbox: {
+      maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
+      globPatterns: ['**/*.{html,js,mjs,css,woff2,png,svg,webmanifest,onnx,wasm,task,bin,tflite,txt}'],
+    },
   })],
 })

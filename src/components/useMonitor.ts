@@ -3,7 +3,7 @@ import { BoxTracker, type Region } from '../core/boxTracker'
 import { FrameRing } from '../core/ringBuffer'
 import type { DemoState } from '../adapters/PerceptionAdapter'
 import { WIDTH, HEIGHT } from '../adapters/mockScene'
-import type { Request, Response } from '../workers/protocol'
+import type { AdapterName, Request, Response } from '../workers/protocol'
 import { initialTelemetry, type Settings, type Source } from '../store/session'
 import { drawDemo } from './demoCanvas'
 import { paintMask } from './masks'
@@ -28,6 +28,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
   const latest = useRef(settings)
   const [stats, setStats] = useState(initialTelemetry)
   const [state, setState] = useState('Starting monitor…')
+  const [ai, setAi] = useState({ active: false, note: 'Fallback: Rules/Demo' })
   const visible = useRef<Region[]>([])
   const output = useRef<HTMLCanvasElement | null>(null)
   const outputReady = useRef(false)
@@ -76,17 +77,35 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       worker.terminate()
       blank(message)
     }
-    worker.onerror = () => stop('Perception worker stopped. Change source or edit the policy to retry.')
+    worker.onerror = () => {
+      setAi({ active: false, note: 'Fallback: Rules/Demo · worker stopped' })
+      stop('Perception worker stopped. Change source or edit the policy to retry.')
+    }
     worker.onmessage = ({ data }: MessageEvent<Response>) => {
-      if (data.type === 'ERROR') { stop(data.message); return }
-      if (data.type === 'READY') { ready = true; return }
+      if (data.type === 'ERROR') {
+        setAi({ active: false, note: 'Fallback: Rules/Demo · ' + data.message })
+        stop(data.message)
+        return
+      }
+      if (data.type === 'READY') {
+        ready = true
+        const active = data.adapters.filter(status => status.ok && status.name !== 'mock')
+        setAi({
+          active: data.aiActive,
+          note: data.aiActive
+            ? 'On-Device AI Active · ' + active.map(status => status.name).join(' + ')
+            : 'Fallback: Rules/Demo · ' + (data.adapters.find(status => !status.ok)?.error ?? 'manual zones and rules still active'),
+        })
+        return
+      }
       pending = false
       if (submittedVersion !== version) return
       latency = data.latency
       scannedPopup = submittedPopup
       tracker.update(data.timestamp, data.regions)
     }
-    send({ type: 'INIT', adapter: 'mock', policy })
+    const adapters: AdapterName[] = source === 'mock' ? ['mock'] : ['paddle', 'face']
+    send({ type: 'INIT', adapters, policy })
 
     function mask(ctx: CanvasRenderingContext2D, regions: Region[], outline: boolean) {
       const s = latest.current
@@ -183,5 +202,5 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       visible.current = []
     }
   }, [canvas, source, video])
-  return { stats, state, visible, output, outputReady, projector }
+  return { stats, state, visible, output, outputReady, projector, aiActive: ai.active, aiNote: ai.note }
 }

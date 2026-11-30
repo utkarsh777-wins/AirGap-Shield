@@ -17,6 +17,8 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy): Promise<Im
   return new Promise(resolve => {
     let settled = false
     let transferred = false
+    let aiActive = false
+    let initNote = 'Fallback: Rules/Demo'
     const worker = new Worker(new URL('../../workers/perception.worker.ts', import.meta.url), { type: 'module' })
     const finish = (result: ImageScanResult) => {
       if (settled) return
@@ -35,19 +37,29 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy): Promise<Im
     })
     worker.onmessage = ({ data }: MessageEvent<Response>) => {
       if (data.type === 'READY') {
+        aiActive = data.aiActive
+        initNote = data.aiActive
+          ? 'On-Device AI Active'
+          : 'Fallback: Rules/Demo · ' + (data.adapters.find(status => !status.ok)?.error ?? 'no model available')
         const request: Request = { type: 'SCAN_FRAME', frame: { timestamp: performance.now(), bitmap } }
         transferred = true
         worker.postMessage(request, [bitmap])
         return
       }
       if (data.type === 'SCAN_RESULT') {
-        finish({ regions: data.regions, aiActive: true, note: 'On-Device AI Active · ' + data.latency.toFixed(0) + ' ms' })
+        finish({
+          regions: data.regions,
+          aiActive,
+          note: aiActive
+            ? 'On-Device AI Active · ' + data.latency.toFixed(0) + ' ms'
+            : initNote,
+        })
         return
       }
       if (data.type === 'ERROR') {
         finish({ regions: [], aiActive: false, note: 'Fallback: Rules/Demo · ' + data.message })
       }
     }
-    worker.postMessage({ type: 'INIT', adapter: 'paddle', policy } satisfies Request)
+    worker.postMessage({ type: 'INIT', adapters: ['paddle', 'face'], policy } satisfies Request)
   })
 }

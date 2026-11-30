@@ -68,7 +68,7 @@ export function Studio() {
   const broadcast = useRef<Window | null>(null)
 
   const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, popupUntil }
-  const { stats, state, output, projector } = useMonitor(canvas, capture.source, capture.video, settings)
+  const { stats, state, output, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
 
   const appendAudit = (action: AuditAction, label: string, nextMode: Preset = mode, nextSource: Source = capture.source) =>
     setAudit(previous => [...previous, auditEntry(action, label, nextMode, nextSource)].slice(-200))
@@ -234,6 +234,9 @@ export function Studio() {
         </div>
       </div>
       <div className="header-right">
+        <span className={'ai-pill' + (aiActive ? ' active' : '')} title={aiNote}>
+          <I.BrainCircuit/>{aiActive ? 'On-Device AI Active' : 'Fallback: Rules/Demo'}
+        </span>
         <div className="telemetry" aria-label="Live telemetry">
           <span><span className="telemetry-label">FPS</span><strong>{stats.fps}</strong></span>
           <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
