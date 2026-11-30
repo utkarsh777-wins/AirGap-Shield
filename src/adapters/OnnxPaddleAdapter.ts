@@ -31,7 +31,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     // Keep the worker free of SharedArrayBuffer/COOP requirements. Local WASM
     // still runs at interactive speed for one throttled OCR scan.
     ort.env.wasm.numThreads = 1
-    ort.env.logLevel = 'fatal'
+    ort.env.logLevel = 'error'
 
     const [detBuffer, recBuffer, keysText] = await Promise.all([
       fetchModel(DET_URL), fetchModel(REC_URL), fetchText(KEYS_URL),
@@ -135,12 +135,13 @@ async function createSession(buffer: ArrayBuffer): Promise<ort.InferenceSession>
   const options: ort.InferenceSession.SessionOptions = {
     executionProviders: canUseWebGpu() ? ['webgpu', 'wasm'] : ['wasm'],
     graphOptimizationLevel: 'all',
+    logSeverityLevel: 3,
   }
   try {
     return await ort.InferenceSession.create(buffer, options)
   } catch (error) {
     if (!canUseWebGpu()) throw error
-    return ort.InferenceSession.create(buffer, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+    return ort.InferenceSession.create(buffer, { ...options, executionProviders: ['wasm'] })
   }
 }
 
