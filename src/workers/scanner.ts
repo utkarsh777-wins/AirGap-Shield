@@ -3,6 +3,7 @@ import { detect, formFieldKind, looksLikeAddressLine, startsWithFormField } from
 import { presets, type Policy } from '../core/policy'
 import type { Region } from '../core/boxTracker'
 import type { AdapterName, AdapterStatus, Request, Response, ScanDiagnostics, VisionRegion } from './protocol'
+import { faultFrom } from './visionFault'
 
 type AdapterClass = new () => PerceptionAdapter
 // Heavy vision libraries are loaded only when an adapter is requested. This
@@ -112,14 +113,14 @@ export class Scanner {
           try {
             const Adapter = await loaders[name]()
             adapter = new Adapter()
-            await adapter.init()
+            await adapter.init({ forceWasm: request.forceWasm })
             this.adapters.push({ name, adapter })
             return { name, ok: true, backend: adapter.backend }
           } catch (error) {
-            adapter?.dispose()
+            try { adapter?.dispose() } catch { /* Preserve the original adapter failure. */ }
             return {
               name, ok: false,
-              error: error instanceof Error ? error.message : 'Adapter initialization failed.',
+              fault: faultFrom(error, adapter ? 'adapter-init' : 'adapter-import'),
             }
           }
         }))
@@ -138,7 +139,7 @@ export class Scanner {
       const regions: Region[] = []
       const observations: VisionRegion[] = []
       const unreadable: Region[] = []
-      const adapters: AdapterStatus[] = []
+      const adapters = this.statuses.filter(status => !status.ok)
       const diagnostics: ScanDiagnostics = {
         detectorMs: 0, recognitionMs: 0, faceMs: 0, riskMs: 0, detectedText: 0, recognizedText: 0, sensitive: 0,
       }
@@ -152,7 +153,8 @@ export class Scanner {
       const riskStart = performance.now()
       for (const [index, result] of results.entries()) {
         const { name, adapter } = active[index]
-        adapters.push({ name, ok: result.status === 'fulfilled', backend: adapter.backend })
+        adapters.push({ name, ok: result.status === 'fulfilled', backend: adapter.backend,
+          fault: result.status === 'rejected' ? faultFrom(result.reason, 'adapter-scan') : undefined })
         if (result.status === 'rejected') {
           continue
         }
@@ -209,7 +211,7 @@ export class Scanner {
       diagnostics.sensitive = regions.length
       return { type: 'SCAN_RESULT', timestamp, frameId, revision, regions, observations, unreadable, adapters, diagnostics, latency: performance.now() - start }
     } catch {
-      return { type: 'ERROR', message: 'Perception request failed.' }
+      return { type: 'ERROR', fault: request.type === 'INIT' ? 'worker-start' : 'scan-result' }
     } finally {
       if (request.type === 'SCAN_FRAME') request.frame.bitmap?.close()
     }

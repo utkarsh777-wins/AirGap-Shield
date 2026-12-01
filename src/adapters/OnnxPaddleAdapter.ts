@@ -1,5 +1,6 @@
 import * as ort from 'onnxruntime-web/webgpu'
 import type { Observation, OcrTimings, PerceptionAdapter, ScanFrame } from './PerceptionAdapter'
+import { faultFrom, VisionError } from '../workers/visionFault'
 
 const DET_URL = '/models/paddle/det.onnx'
 const REC_URL = '/models/paddle/rec.onnx'
@@ -57,9 +58,10 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
   private recognitionCanvas?: OffscreenCanvas
   private recognitionInput?: Float32Array
   private detectionInput?: Float32Array
+  private detectorModel?: ArrayBuffer
   backend?: string
 
-  async init(): Promise<void> {
+  async init({ forceWasm = false } = {}): Promise<void> {
     // The WebGPU bundle already contains the Emscripten module factory.
     // Supplying only the binary keeps ORT from dynamically importing a
     // public .mjs file through Vite's development import transformation.
@@ -72,13 +74,14 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     ort.env.logLevel = 'error'
 
     const [detBuffer, recBuffer, keysText, gpu] = await Promise.all([
-      fetchModel(DET_URL), fetchModel(REC_URL), fetchText(KEYS_URL), canUseWebGpu(),
-    ])
+      fetchModel(DET_URL), fetchModel(REC_URL), fetchText(KEYS_URL), forceWasm ? false : canUseWebGpu(),
+    ]).catch(error => { throw new VisionError('ocr-fetch', error) })
     this.keys = keysText.replace(/\r\n/g, '\n').split('\n')
     if (this.keys[this.keys.length - 1] === '') this.keys.pop()
 
     const detector = await createSession(detBuffer, gpu)
     this.detector = detector.session
+    if (detector.backend !== 'wasm') this.detectorModel = detBuffer
     // In the browser profiles, WebGPU accelerated DBNet while the recurrent
     // recognizer paid more in per-crop dispatch overhead than it saved.
     const recognizer = await createSession(recBuffer, false)
@@ -94,7 +97,26 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
 
     const started = performance.now()
     const scale = scaleFor(bitmap.width, bitmap.height, frame.source === 'screen' ? SCREEN_DET_SIZE : DET_SIZE)
-    const { boxes, inverted } = await this.detect(bitmap, scale, frame.source)
+    let detection
+    try {
+      detection = await this.detect(bitmap, scale, frame.source)
+    } catch (error) {
+      if (!this.detectorModel || faultFrom(error, 'ocr-preprocess') !== 'ocr-detect') {
+        throw new VisionError(faultFrom(error, 'ocr-preprocess'), error)
+      }
+      // One recovery attempt per worker. Keep scanning the same immutable
+      // bitmap and only return a result if the local WASM session succeeds.
+      const model = this.detectorModel
+      this.detectorModel = undefined
+      const failed = this.detector
+      this.detector = undefined
+      await failed.release().catch(() => {})
+      this.backend = 'wasm'
+      this.detector = (await createSession(model, false)).session
+      detection = await this.detect(bitmap, scale, frame.source)
+        .catch(failure => { throw new VisionError(faultFrom(failure, 'ocr-preprocess'), failure) })
+    }
+    const { boxes, inverted } = detection
     const detectionDone = performance.now()
     if (timings) timings.detectorMs = detectionDone - started
     if (!boxes.length) return []
@@ -102,7 +124,8 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const observations: Observation[] = []
     for (const [index, box] of boxes.entries()) {
       // Keep the detector geometry even when the recognition budget runs out.
-      const text = index < MAX_BOXES ? await this.recognize(bitmap, box, inverted) : ''
+      const text = index < MAX_BOXES ? await this.recognize(bitmap, box, inverted)
+        .catch(error => { throw new VisionError(faultFrom(error, 'ocr-preprocess'), error) }) : ''
       observations.push({
         id: 'ocr-' + index,
         text,
@@ -145,6 +168,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const tensor = new ort.Tensor('float32', input, [1, 3, scale.dh, scale.dw])
     try {
       const result = await session.run({ [session.inputNames[0]]: tensor })
+        .catch(error => { throw new VisionError('ocr-detect', error) })
       try {
         const map = result[session.outputNames[0]].data as Float32Array
         return { boxes: connectedTextBoxes(map, scale, bitmap.width, bitmap.height, source), inverted }
@@ -190,6 +214,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const tensor = new ort.Tensor('float32', input, [1, 3, REC_HEIGHT, width])
     try {
       const result = await session.run({ [session.inputNames[0]]: tensor })
+        .catch(error => { throw new VisionError('ocr-recognize', error) })
       try {
         const output = result[session.outputNames[0]]
         return decodeCtc(output.data as Float32Array, output.dims as number[], this.keys)
@@ -198,13 +223,14 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
   }
 
   dispose() {
-    void this.detector?.release()
-    void this.recognizer?.release()
+    void this.detector?.release().catch(() => {})
+    void this.recognizer?.release().catch(() => {})
     this.detector = undefined
     this.recognizer = undefined
     this.keys = []
     this.detectorCanvas = this.recognitionCanvas = undefined
     this.detectionInput = this.recognitionInput = undefined
+    this.detectorModel = undefined
   }
 }
 
@@ -226,8 +252,8 @@ async function createSession(buffer: ArrayBuffer, gpu: boolean) {
   try {
     return { session: await ort.InferenceSession.create(buffer, options), backend: gpu ? 'webgpu + wasm' : 'wasm' }
   } catch (error) {
-    if (!gpu) throw error
-    return { session: await ort.InferenceSession.create(buffer, { ...options, executionProviders: ['wasm'] }), backend: 'wasm' }
+    if (!gpu) throw new VisionError('ocr-runtime', error)
+    return createSession(buffer, false)
   }
 }
 

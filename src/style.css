@@ -371,6 +371,15 @@ small[role='status'] { color: var(--safe); font-size: 11px; }
 }
 .ai-pill svg { width: 12px; height: 12px; }
 .ai-pill.active { color: var(--safe); border-color: #234537; background: #0f1e18; }
+.studio-topbar .ai-pill { cursor: pointer; }
+.vision-panel { padding: 14px; margin-bottom: 14px; }
+.vision-panel h2 { font-size: 14px; }
+.vision-panel dl { display: grid; grid-template-columns: minmax(95px, 160px) minmax(0, 1fr); gap: 6px 12px; margin: 10px 0; font-size: 12px; }
+.vision-panel dd { margin: 0; overflow-wrap: anywhere; }
+.vision-panel dt, .vision-panel small { color: var(--muted); }
+.vision-panel small { display: block; }
+.vision-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.vision-retry button { border: 1px solid #5d4a2f; }
 .agent-layout {
   display: grid; grid-template-columns: minmax(0, 1fr) 380px;
   gap: 16px; align-items: start;

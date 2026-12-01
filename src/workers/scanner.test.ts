@@ -2,7 +2,11 @@ import { expect, it, vi } from 'vitest'
 import { Scanner } from './scanner'
 import { presets, type Preset } from '../core/policy'
 import { MockPerceptionAdapter } from '../adapters/MockPerceptionAdapter'
+import { MediaPipeFaceAdapter } from '../adapters/MediaPipeFaceAdapter'
+import { OnnxPaddleAdapter } from '../adapters/OnnxPaddleAdapter'
 import type { Observation } from '../adapters/PerceptionAdapter'
+import { hasCompleteAnalysis } from '../core/broadcastCoverage'
+import { VisionError } from './visionFault'
 
 it('masks nearby form values at their own geometry and keeps OCR text in the worker', async () => {
   const text = (id: string, text: string, x: number, y: number, w = 0.1): Observation =>
@@ -117,4 +121,40 @@ it.each(['paddle', 'face'] as const)('falls back cleanly when %s models are unav
   expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 1, bitmap: bitmap as unknown as ImageBitmap } }))
     .toMatchObject({ type: 'SCAN_RESULT', regions: [] })
   expect(bitmap.close).toHaveBeenCalledOnce()
+})
+
+it('keeps OCR independent of face startup failure and reports only safe failure codes', async () => {
+  const ocrInit = vi.spyOn(OnnxPaddleAdapter.prototype, 'init').mockResolvedValue(undefined)
+  const ocr = vi.spyOn(OnnxPaddleAdapter.prototype, 'scan').mockResolvedValue([
+    { type: 'text', id: 'mail', text: 'person@example.test', x: 0.2, y: 0.2, w: 0.4, h: 0.1 },
+  ])
+  const face = vi.spyOn(MediaPipeFaceAdapter.prototype, 'init').mockRejectedValue(new Error('private model input'))
+  try {
+    const scanner = new Scanner()
+    const policy = { enabled: ['email'] } as const
+    const ready = await scanner.handle({ type: 'INIT', adapters: ['paddle', 'face'], policy, forceWasm: true })
+    expect(ready).toMatchObject({ type: 'READY', adapters: [
+      { name: 'paddle', ok: true }, { name: 'face', ok: false, fault: 'adapter-init' },
+    ] })
+    expect(ocrInit).toHaveBeenCalledWith({ forceWasm: true })
+    const frame = { timestamp: 1, frameId: 1, revision: 1 }
+    const first = await scanner.handle({ type: 'SCAN_FRAME', frame })
+    expect(first).toMatchObject({ type: 'SCAN_RESULT', ...frame, regions: [{ label: 'email' }] })
+    if (first?.type !== 'SCAN_RESULT') throw new Error('Missing first scan')
+    expect(hasCompleteAnalysis(policy, first)).toBe(true)
+    expect(hasCompleteAnalysis({ enabled: ['email', 'face'] }, first)).toBe(false)
+
+    ocr.mockRejectedValueOnce(new VisionError('ocr-detect', new Error('private model input')))
+    const failed = await scanner.handle({ type: 'SCAN_FRAME', frame: { ...frame, frameId: 2 } })
+    expect(failed).toMatchObject({ type: 'SCAN_RESULT', regions: [], adapters: expect.arrayContaining([
+      expect.objectContaining({ name: 'paddle', ok: false, fault: 'ocr-detect' }),
+    ]) })
+    if (failed?.type !== 'SCAN_RESULT') throw new Error('Missing failure result')
+    expect(hasCompleteAnalysis(policy, failed)).toBe(false)
+    expect(JSON.stringify([ready, first, failed])).not.toMatch(/person@example\.test|private model input/)
+  } finally {
+    ocrInit.mockRestore()
+    ocr.mockRestore()
+    face.mockRestore()
+  }
 })

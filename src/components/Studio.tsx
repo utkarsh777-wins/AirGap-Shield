@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Rect, Region } from '../core/boxTracker'
 import type { AuditAction, AuditEntry } from '../core/audit'
 import { auditEntry } from '../core/audit'
 import { studioPolicy, type Policy, type Preset } from '../core/policy'
+import { hasRequiredVision } from '../core/broadcastCoverage'
 import type { Settings, Source, Style } from '../store/session'
+import { visionFaults } from '../workers/visionFault'
 import { Monitor } from './Monitor'
 import { PolicyControls, downloadJson } from './PolicyControls'
 import { RegionDrawer } from './RegionDrawer'
@@ -61,13 +63,15 @@ export function Studio() {
   const [audit, setAudit] = useState<AuditEntry[]>([])
   const [toast, setToast] = useState('')
   const [broadcasting, setBroadcasting] = useState(false)
+  const [showVision, setShowVision] = useState(false)
   const nextZone = useRef(0)
   const seen = useRef(new Set<string>())
   const policyRef = useRef(policy)
   const broadcast = useRef<Window | null>(null)
 
   const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, overlay }
-  const { stats, state, visible, getProtectedFrame, paintOutput, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
+  const { stats, state, visible, getProtectedFrame, paintOutput, projector, vision, retryVision, lastCompleted, holdReason } =
+    useMonitor(canvas, capture.source, capture.video, settings)
 
   const appendAudit = (action: AuditAction, label: string, nextMode: Preset = mode, nextSource: Source = capture.source) =>
     setAudit(previous => [...previous, auditEntry(action, label, nextMode, nextSource)].slice(-200))
@@ -230,8 +234,12 @@ export function Studio() {
 
   const downloadAudit = () => downloadJson('airgap-audit-log.json', audit)
   const activeMasks = stats.regions.filter(region => !revealed.has(region.id)).length
+  const aiActive = vision.stage === 'ready' && hasRequiredVision(policy, vision.adapters)
   const visionStatus = aiActive ? 'Required models ready' : capture.source === 'idle' ? 'Choose a source'
-    : aiNote === 'Loading local models…' ? aiNote : 'Vision degraded'
+    : !capture.video ? 'Waiting for capture' : vision.stage === 'starting' || vision.stage === 'inactive' ? 'Loading local models…' : 'Vision degraded'
+  const workerStage = { inactive: 'Waiting for capture', starting: 'Starting worker and loading local adapters', ready: 'Initialization complete', stopped: 'Stopped' }
+  const failure = vision.fault && visionFaults[vision.fault]
+  const unsupported = policy.enabled.includes('nsfw-sensitive')
 
   return <>
     <header className="topbar studio-topbar"><div className="top-inner">
@@ -250,9 +258,11 @@ export function Studio() {
         </div>
       </div>
       <div className="header-right">
-        <span className={'ai-pill' + (aiActive ? ' active' : '')} title={aiNote} aria-label={visionStatus}>
+        <button className={'ai-pill' + (aiActive ? ' active' : '')} title="Vision diagnostics"
+          aria-label={visionStatus + ' · Open vision diagnostics'} aria-expanded={showVision} aria-controls="studio-vision-diagnostics"
+          onClick={() => setShowVision(value => !value)}>
           <I.BrainCircuit/><span>{visionStatus}</span>
-        </span>
+        </button>
         <div className="telemetry" aria-label="Live telemetry">
           <span><span className="telemetry-label">Source FPS</span><strong>{stats.fps ?? '—'}</strong></span>
           <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
@@ -265,6 +275,36 @@ export function Studio() {
     </div></header>
     <main className="workspace">
       {capture.notice && <div role="status" className="notice"><I.CircleHelp/>{capture.notice}</div>}
+      {showVision && <section className="rail-card vision-panel" id="studio-vision-diagnostics" aria-labelledby="studio-vision-title">
+        <h2 id="studio-vision-title">Vision diagnostics</h2>
+        <dl>
+          <dt>Worker</dt><dd>{workerStage[vision.stage]}</dd>
+          {(['paddle', 'face'] as const).map(name => {
+            const adapter = vision.adapters.find(item => item.name === name)
+            const required = name === 'paddle' || policy.enabled.includes('face')
+            const issue = adapter?.fault && visionFaults[adapter.fault]
+            return <Fragment key={name}>
+              <dt>{name === 'paddle' ? 'PaddleOCR' : 'BlazeFace'} ({required ? 'required' : 'optional'})</dt>
+              <dd>{adapter ? adapter.ok ? 'Ready' : 'Failed' : vision.stage === 'starting' ? 'Loading' : 'Unavailable'}
+                {adapter?.backend && <> · {adapter.backend}</>}
+                {issue && <small>{issue.join(' · ')}</small>}
+              </dd>
+            </Fragment>
+          })}
+          <dt>Scheduling</dt><dd>{stats.scanning ? 'Scanning one capture snapshot' : vision.stage === 'ready'
+            ? 'Waiting for the next eligible source frame' : 'Waiting for vision readiness'}</dd>
+          <dt>Last completed scan</dt><dd>{lastCompleted ? `${new Date(lastCompleted).toLocaleTimeString()} · ${stats.latency.toFixed(1)} ms` : 'None yet'}</dd>
+          <dt>Broadcast</dt><dd>{stats.output === 'protected' ? 'Showing a protected frame' : `Privacy hold · ${holdReason}`}</dd>
+          {failure && <><dt>Failure</dt><dd>{failure.join(' · ')}</dd></>}
+          {unsupported && <><dt>Policy</dt><dd>Sensitive content requires an adapter that is unavailable.</dd></>}
+        </dl>
+        {capture.video && <div className="vision-retry">
+          <button className="dock-btn" disabled={vision.stage === 'starting'} onClick={retryVision}>Retry Vision</button>
+          <small>Retry restarts local vision with WASM while broadcast holds.
+            {unsupported && ' Disable Sensitive content to restore coverage with the available adapters.'}
+            {vision.fault === 'worker-start' && ' If the worker still cannot load, close every app window and reopen while online.'}</small>
+        </div>}
+      </section>}
       <div className="studio-layout">
         <Monitor canvas={canvas} settings={settings} telemetry={stats} state={state} regions={visible}
           toggle={toggleRegion} addZone={addZone} onStyle={setStyle} onBuffer={toggleBuffer}

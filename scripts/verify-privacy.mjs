@@ -1,21 +1,28 @@
 import assert from 'node:assert/strict'
-import { readFile, readdir } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readFile, readdir, stat } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { extname, resolve, sep } from 'node:path'
 import { chromium } from 'playwright-core'
 
-const origin = new URL(process.env.XCRYPT_ORIGIN || 'http://127.0.0.1:4173').origin
+let origin = new URL(process.env.XCRYPT_ORIGIN || 'http://127.0.0.1:4173').origin
 const channel = process.env.XCRYPT_BROWSER || 'msedge'
 const runs = Number(process.env.XCRYPT_RUNS || 5)
 const profileOnly = process.argv.includes('--profile-only')
 const studioOnly = process.argv.includes('--studio-only')
 const routesOnly = process.argv.includes('--routes-only')
 const devWorker = process.argv.includes('--dev-worker')
+const devLive = process.argv.includes('--dev-live')
 const baseline = process.argv.includes('--baseline')
 const forceWasm = process.argv.includes('--force-wasm')
 const fallbackVideo = process.argv.includes('--fallback-video')
+const stalledVideo = process.argv.includes('--stalled-video')
 const ocrMatrix = process.argv.includes('--ocr-matrix')
+const previousBuild = process.env.XCRYPT_PREVIOUS_BUILD
+const expectLegacyFailure = process.argv.includes('--expect-legacy-update-failure')
 const screenWidth = Number(process.env.XCRYPT_SCREEN_WIDTH || 1920)
 const assets = process.env.XCRYPT_ASSETS || new URL('../dist/assets/', import.meta.url)
-const workerPath = devWorker ? '/src/workers/perception.worker.ts' : routesOnly ? null
+const workerPath = previousBuild || routesOnly || studioOnly ? null : devWorker || devLive ? '/src/workers/perception.worker.ts'
   : '/assets/' + (await readdir(assets)).find(name => /^perception\.worker-.*\.js$/.test(name))
 const browser = await chromium.launch({ channel, headless: true })
 const faults = []
@@ -236,11 +243,12 @@ async function verifyStudio() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   watch(context)
   try {
-    await context.addInitScript(useFallback => {
+    await context.addInitScript(({ useFallback, stallCallback }) => {
       if (!navigator.mediaDevices) return
       // Only the test browser substitutes a worker. It exercises capture,
       // snapshot ownership, rendering and release with controlled timing.
       const control = window.privacyTest = { scene: 'clean', scans: 0, behavior: 'slow', startWorker: false, finishFirst: false, finishScan: false }
+      if (stallCallback) HTMLVideoElement.prototype.requestVideoFrameCallback = () => 0
       if (useFallback) {
         Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { value: undefined })
         const playbackQuality = HTMLVideoElement.prototype.getVideoPlaybackQuality
@@ -299,6 +307,7 @@ async function verifyStudio() {
           }
           const adapter = { name: 'paddle', ok: true, backend: 'synthetic test' }
           if (message.type === 'INIT') {
+            control.forceWasm = message.forceWasm
             send({ type: 'READY', adapters: [adapter], aiActive: true }, 1200, () => control.startWorker)
           } else if (message.type === 'SCAN_FRAME') {
             const { bitmap, timestamp, frameId, revision } = message.frame
@@ -315,15 +324,16 @@ async function verifyStudio() {
               return
             }
             const regions = marker ? [{ id: 'test-ocr', label: 'id-number', x: 60 / 960, y: 60 / 540, w: 101 / 960, h: 76 / 540 }] : []
+            const status = control.behavior === 'adapter-failure' ? { ...adapter, ok: false, fault: 'ocr-detect' } : adapter
             send({
               type: 'SCAN_RESULT', timestamp, frameId, revision, regions, observations: regions,
-              adapters: [adapter], unreadable: [], latency: 1350,
+              adapters: [status], unreadable: [], latency: 1350,
               diagnostics: { detectorMs: 450, recognitionMs: 900, riskMs: 0, faceMs: 0, detectedText: regions.length, recognizedText: regions.length, sensitive: regions.length },
             }, 1350, () => scanNumber === 1 ? control.finishFirst : control.finishScan)
           }
         }
       }
-    }, fallbackVideo)
+    }, { useFallback: fallbackVideo, stallCallback: stalledVideo })
     const page = await context.newPage()
     await page.goto(origin + '/studio')
     const popupPromise = page.waitForEvent('popup')
@@ -422,7 +432,18 @@ async function verifyStudio() {
     await page.evaluate(() => { window.privacyTest.behavior = 'crash' })
     await page.getByRole('button', { name: 'Screen Capture' }).click()
     await assertPixel(popup, stage, 100, 100, hold)
-    await page.getByLabel('Vision degraded').waitFor()
+    await page.getByLabel('Vision degraded').click()
+    const panel = page.getByRole('region', { name: 'Vision diagnostics' })
+    await panel.getByText(/local worker stopped during capture/).waitFor()
+    await assertPixel(popup, stage, 100, 100, hold)
+    await page.evaluate(() => { window.privacyTest.behavior = 'slow' })
+    await panel.getByRole('button', { name: 'Retry Vision' }).click()
+    await assertPixel(popup, stage, 100, 100, hold)
+    await page.waitForFunction(() => window.privacyTest.forceWasm === true)
+    await assertPixel(popup, stage, 100, 100, solid)
+    await panel.getByText(/Showing a protected frame/).waitFor()
+    await page.evaluate(() => { window.privacyTest.behavior = 'adapter-failure' })
+    await panel.getByText(/DBNet inference/).waitFor()
     await assertPixel(popup, stage, 100, 100, hold)
     await page.getByRole('button', { name: 'Stop capture' }).click()
     await assertPixel(popup, stage, 100, 100, hold)
@@ -432,7 +453,7 @@ async function verifyStudio() {
     const reattach = page.waitForEvent('popup')
     await page.getByRole('button', { name: 'Broadcast Output' }).click()
     await assertPixel(await reattach, stage, 100, 100, hold)
-    console.log('Studio popup pixel checks passed (initialization, delay overrun, transient, each preview style, opaque output, reveal, expiry, source switch, crash).')
+    console.log('Controlled-worker Studio checks passed (initialization, transient leaks, mask styles, expiry, source switch, crash, retry, adapter failure and reattachment).')
   } finally { await context.close() }
 }
 
@@ -529,7 +550,7 @@ async function verifyAgent(context, page) {
   console.log('Routes, Agent Guard copy/download and audit, service worker, offline OCR and offline portrait upload/paste/drop checks passed.')
 }
 
-async function verifyOfflineCapture(context, page) {
+async function installCaptureFixture(context) {
   await context.addInitScript(() => {
     if (!navigator.mediaDevices) return
     window.syntheticTracks = []
@@ -559,40 +580,129 @@ async function verifyOfflineCapture(context, page) {
     navigator.mediaDevices.getDisplayMedia = capture
     navigator.mediaDevices.getUserMedia = capture
   })
-  await page.goto(origin + '/studio')
+}
+
+async function verifyRealCapture(page, retry = false) {
   const popupEvent = page.waitForEvent('popup')
   await page.getByRole('button', { name: 'Broadcast Output' }).click()
   const popup = await popupEvent
   const stage = 'canvas[data-airgap-output]'
   await page.getByRole('button', { name: 'Share Screen' }).click()
-  await assertPixel(popup, stage, 285, 157, solid)
+  const assertProtectedScan = async () => {
+    await assertPixel(popup, stage, 285, 157, solid)
+    const telemetry = await page.getByLabel('Live telemetry').textContent()
+    assert.match(telemetry, /Scan\s*\d+\.\d\s*ms/)
+    assert.match(telemetry, /Masks\s*[1-9]/)
+  }
+  await assertProtectedScan()
   await page.getByRole('button', { name: 'Webcam' }).click()
   assert.equal(await page.evaluate(() => window.syntheticTracks[0].readyState), 'ended')
   await assertPixel(popup, stage, 285, 157, hold)
-  await assertPixel(popup, stage, 285, 157, solid)
+  await assertProtectedScan()
+  if (retry) {
+    await page.getByRole('button', { name: /Required models ready.*diagnostics/i }).click()
+    const panel = page.getByRole('region', { name: 'Vision diagnostics' })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Vision diagnostics overflows')
+    await panel.getByRole('button', { name: 'Retry Vision' }).click()
+    await assertPixel(popup, stage, 285, 157, hold)
+    await panel.getByText('Ready · wasm', { exact: true }).waitFor()
+    await assertProtectedScan()
+  }
   await page.getByRole('button', { name: 'Stop capture' }).click()
   await assertPixel(popup, stage, 285, 157, hold)
-  console.log('Offline real-model synthetic screen and webcam capture, track cleanup and popup pixel checks passed.')
+  await popup.close()
+  console.log('Real-model synthetic screen and webcam scans, mask counts, protected popup pixels and track cleanup passed.' + (retry ? ' WASM retry passed.' : ''))
+}
+
+// Switch releases on the same origin and browser profile. Serve only the active
+// release, as a deploy that removes previous hashed chunks would do.
+async function verifyCacheUpgrade() {
+  let root = resolve(previousBuild)
+  const nextRoot = resolve(process.env.XCRYPT_NEXT_BUILD || 'dist')
+  const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+    '.wasm': 'application/wasm', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://localhost').pathname
+    const file = resolve(root, '.' + (extname(path) ? path : '/index.html'))
+    try {
+      if (!file.startsWith(root + sep) || !(await stat(file)).isFile()) throw new Error('Missing fixture')
+      response.setHeader('Content-Type', mime[extname(file)] || 'application/octet-stream')
+      response.setHeader('Cache-Control', 'no-store')
+      createReadStream(file).on('error', () => response.destroy()).pipe(response)
+    } catch { response.writeHead(404).end() }
+  })
+  await new Promise((ready, reject) => server.once('error', reject).listen(0, '127.0.0.1', ready))
+  origin = `http://127.0.0.1:${server.address().port}`
+  const context = await browser.newContext()
+  if (!expectLegacyFailure) watch(context)
+  await installCaptureFixture(context)
+  try {
+    const page = await context.newPage()
+    await page.goto(origin + '/studio')
+    await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30_000 })
+    const oldWorkerPath = '/assets/' + (await readdir(resolve(root, 'assets'))).find(name => /^perception\.worker-.*\.js$/.test(name))
+    const cachedWorker = () => page.evaluate(async path => Boolean(await caches.match(path)), oldWorkerPath)
+    assert.equal(await cachedWorker(), true)
+    await page.evaluate(() => {
+      window.changedController = false
+      navigator.serviceWorker.addEventListener('controllerchange', () => { window.changedController = true })
+    })
+    root = nextRoot
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update())
+    if (expectLegacyFailure) {
+      await page.waitForFunction(() => window.changedController)
+      await page.waitForFunction(async path => !(await caches.match(path)), oldWorkerPath)
+      await page.getByRole('button', { name: 'Start Webcam' }).click()
+      const status = page.getByLabel('Vision degraded')
+      await status.waitFor()
+      assert.match(await status.getAttribute('title'), /Vision worker stopped/)
+      assert.match(await page.getByLabel('Live telemetry').textContent(), /Scan\s*—\s*ms/)
+      await assertPixel(page, '.viewport canvas', 100, 100, [255, 255, 255, 255])
+      console.log('Reproduced Vision degraded and missing scan latency with a live source after immediate cache activation.')
+      return
+    }
+    await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration()).waiting?.state === 'installed')
+    assert.equal(await page.evaluate(() => window.changedController), false)
+    assert.equal(await cachedWorker(), true)
+    await context.setOffline(true)
+    await verifyRealCapture(page)
+    for (const tab of context.pages()) await tab.close()
+    const updated = await context.newPage()
+    await updated.goto(origin + '/studio')
+    await updated.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()).waiting)
+    await updated.getByRole('button', { name: /Choose a source.*diagnostics/i }).waitFor()
+    await verifyRealCapture(updated, true)
+    console.log('The previous release completed offline inference while the new cache waited. The hotfix completed offline inference after activation.')
+  } finally {
+    await context.close()
+    server.close()
+  }
 }
 
 try {
-  const context = await browser.newContext({ serviceWorkers: profileOnly || devWorker ? 'block' : 'allow' })
-  watch(context)
-  try {
-    const page = await context.newPage()
-    const url = devWorker ? '/__privacy_worker_test__' : '/agent'
-    if (devWorker) await page.route(origin + url, route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><link rel="icon" href="/shield-192.png">',
-    }))
-    await page.goto(origin + url)
-    if (routesOnly) await verifyRoutes(page)
-    else if (!profileOnly && !devWorker && !studioOnly) {
-      await verifyAgent(context, page)
-      await verifyOfflineCapture(context, page)
-    }
-    if (!studioOnly && !routesOnly) await profile(page)
-  } finally { await context.close() }
-  if (!profileOnly && !devWorker && !routesOnly) await verifyStudio()
+  if (previousBuild) await verifyCacheUpgrade()
+  else {
+    const context = await browser.newContext({ serviceWorkers: profileOnly || devWorker || devLive ? 'block' : 'allow' })
+    watch(context)
+    try {
+      const page = await context.newPage()
+      const url = devWorker ? '/__privacy_worker_test__' : '/agent'
+      if (devWorker) await page.route(origin + url, route => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html><link rel="icon" href="/shield-192.png">',
+      }))
+      await page.goto(origin + url)
+      if (routesOnly) await verifyRoutes(page)
+      else if (!profileOnly && !devWorker && !studioOnly) {
+        if (devLive) await verifyRoutes(page)
+        else await verifyAgent(context, page)
+        await installCaptureFixture(context)
+        await page.goto(origin + '/studio')
+        await verifyRealCapture(page, true)
+      }
+      if (!studioOnly && !routesOnly) await profile(page)
+    } finally { await context.close() }
+    if (!profileOnly && !devWorker && !devLive && !routesOnly) await verifyStudio()
+  }
   assert.deepEqual(external, [], 'Unexpected external HTTP requests')
   assert.deepEqual(faults, [], 'Unexpected browser errors')
 } finally {

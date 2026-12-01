@@ -24,7 +24,7 @@ export interface OcrTimings {
 }
 export interface PerceptionAdapter {
   readonly backend?: string
-  init(): Promise<void>
+  init(options?: { forceWasm?: boolean }): Promise<void>
   scan(frame: ScanFrame, timings?: OcrTimings): Promise<Observation[]>
   dispose(): void
 }

@@ -103,3 +103,38 @@ node scripts/benchmark-broadcast.mjs --moving-output-only
 2. Start Screen Capture using the native picker. Share a 1080p editor at 100%, 125%, 150% and 200% zoom. Use fictional IP addresses, email addresses, environment assignments and JWT-shaped strings. Scroll, move a Find popup over the page, and flash a fictional OTP for one or two source frames. Observe the Output window and record any missing or partial masks. Select Content Studio to test zero delay and 1.5 s delay. Try both dark and light themes.
 3. Select the Output popup in OBS Window Capture. Keep Studio open. Record locally at 30 FPS and count changed frames in the recording. Observe the initial hold, pending-scan hold, source switch, capture stop and popup reattachment. Test a manual zone and a preview reveal, then verify the protected pixels in the OBS recording and Copy Frame.
 4. With the production service worker activated, disconnect the network and reload `/studio` and `/agent`. Repeat screen OCR and fictional image upload and export. Check the native browser network panel for external requests, and inspect the audit export for synthetic values or filenames. Optional Gemini validation has a local-only mode.
+
+## Phase 2 runtime hotfix
+
+### Reproduction
+
+Serve `361966d`, load its Studio, wait until that tab is controlled by Workbox, then serve `2b829e1` at the same origin and check for an update. The Phase 2 service worker invokes `skipWaiting()` and `clientsClaim()`. It removes the checkpoint's hashed perception worker from the shared precache during activation. The open tab retains its old JavaScript, so starting capture requests the removed module. The worker error arrives before `READY` or `SCAN_RESULT`. Studio shows **Vision degraded** and `— ms` while video and manual zones continue to draw. Broadcast stays on **Privacy hold**.
+
+The upgrade reproduced in Edge and Chrome. A clean Edge Phase 2 profile completed real OCR and face inference and released opaque-masked synthetic screen and webcam snapshots offline. Previous browser checks used clean releases, and the direct worker benchmarks bypassed the Studio worker URL in the cached app shell. The original physical recording lacks the diagnostic details needed to attribute every failure on that machine to the cache upgrade.
+
+### Fix and coverage
+
+- A newly installed release waits until the previous release's tabs and output windows close. The existing shell retains access to its cached worker and lazy adapter modules during that time.
+- The Studio status opens a diagnostic panel with adapter readiness, the selected execution backend, scan status, last completion, failure operation and broadcast hold reason. Worker messages contain fixed diagnostic codes. **Retry Vision** terminates the current worker, clears protected output and starts a WASM worker against the existing capture.
+- A rejected WebGPU detector operation can create a WASM detector and retry the same immutable bitmap once. Independent adapter failures remain visible and a required failure blocks output. Media-clock events provide a fallback when video frame callbacks stall. Worker deadlines run independently of preview animation.
+- The release gate requires matching frame ID, capture timestamp and policy/source revision. It releases only eligible opaque-masked snapshots within the existing five-second frame age limit and honors the configured release delay.
+
+The cache test takes an already built release directory in `XCRYPT_PREVIOUS_BUILD`. Run `node scripts/verify-privacy.mjs` with that variable set and the hotfix built into `dist`. The harness serves both builds on one temporary loopback origin. It checks the old worker URL remains cached while the update waits, scans and checks protected pixels offline, closes the old clients, and repeats with the new cache. Select the browser with `$env:XCRYPT_BROWSER = 'msedge'` or `$env:XCRYPT_BROWSER = 'chrome'` in PowerShell.
+
+### Windows browser verification
+
+| Browser | Production OCR p50 / p95, 35 scans | Forced WASM OCR p50 / p95, 7 scans |
+| --- | ---: | ---: |
+| Edge | 471 / 869 ms | 899 / 985 ms |
+| Chrome | 531 / 735 ms | 976 / 1,231 ms |
+
+The production profiles used WebGPU and WASM for DBNet and WASM for CRNN. Both browsers verified real-model masks, scan latency and opaque popup pixels with synthetic webcam and display streams in development and production. Each browser passed offline inference during and after upgrades from `361966d` and from `2b829e1`. The controlled-worker tests separately checked transient pixel leaks, mask styles, source changes, worker crash, retry and popup reattachment. Offline Agent Guard passed OCR, face detection, copy, export, paste and drop checks. Both browser runs checked each route at 1440 px and 390 px with zero console errors and horizontal overflow. TypeScript, 117 Vitest tests and the production build passed. Workbox generated 24 precache entries at about 48.17 MiB with one ORT WASM in Cache Storage.
+
+The six-case Chrome broadcast harness also passed. In the single moving-source runs with an attached popup, projection updated at 1.33 frames/s for webcam and 1.50 frames/s for screen capture, with a median capture-to-output time of about 1.01 s for both.
+
+### Physical retest in Edge on Windows
+
+1. Run `npm run build` and `npm run preview -- --host localhost --port 4173 --strictPort`. Open `http://localhost:4173/studio` while online. In a profile that used Phase 2, open Edge DevTools, select **Application → Service Workers → Update**, and wait for the new worker to show as waiting. Close every Studio, Agent Guard, Broadcast Output and installed PWA window on that origin, then reopen Studio. The browser can activate the waiting release once those windows close.
+2. In Work mode, select **Start Webcam** and grant permission. Show a stationary printed card with `qa-bot@example.test` and `OTP: 364851`. Turn on **Vision Overlay** and click the vision status. Check for a completed scan, automatic masks and a PaddleOCR backend. Select **Broadcast Output** and verify it advances from **Privacy hold** to the opaque-masked fixture.
+3. Switch to **Screen Capture** and use the native picker to share an editor containing the same fictional values. Confirm the source change holds output until a new protected snapshot appears. Click **Retry Vision** and check for the same hold and recovery with PaddleOCR reporting `wasm`. Detach and reopen the output. Capture only the output window in OBS and check stop returns it to **Privacy hold**.
+4. Once **Offline Ready** appears, disconnect the network and reopen Studio on the same origin. Repeat capture and upload the fictional test case in Agent Guard. Record the diagnostic panel if a scan fails, using only fictional input. Physical webcam, native screen selection and OBS capture remain manual acceptance checks.

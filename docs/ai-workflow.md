@@ -108,3 +108,11 @@ Phase 2 began after checkpoint `361966d` was confirmed on `origin/main`. The per
 
 The small-font fixture reproduced the 100%-zoom screen capture miss with detector boxes present. A higher-resolution screen snapshot, 1280-pixel DBNet cap and dark-screen polarity adjustment improved full-field coverage. Expanded line deskew improved the steep-card fixture. An aggressive dim-card contrast adjustment reduced recall and was discarded. Overlay stages expose geometry and counts without decoding text outside the worker. See the [broadcast performance report](broadcast-performance-report.md) for before-and-after timings, synthetic coverage and exact manual acceptance steps.
 
+## Phase 2 runtime hotfix · 2026-12-01
+
+An open `361966d` Studio tab reproduced **Vision degraded**, a blank scan latency and a live preview when `2b829e1` took over its service worker. The new Workbox release purged the old tab's hashed worker chunk during activation. Clean-profile real-model tests had missed the failure because the app shell, worker and offline cache all came from the same build. The lab reproduction matches the reported symptoms. The physical recording did not include a worker exception or cache trace.
+
+Workbox now waits for previous clients to close before activating a release. Studio exposes privacy-safe startup, adapter, scan and hold diagnostics. Retry Vision starts a fresh WASM worker and holds output until it receives a matching analyzed frame. A rejected WebGPU detector run can retry its original bitmap once in WASM. Video-clock fallback and independent timeouts cover stalled compositor callbacks. Exact-frame matching, the existing frame age limit and opaque output masks still govern release.
+
+All 115 existing Vitest tests were retained. The two added tests cover independent adapter failure, safe error reporting and WASM recovery. See the [Phase 2 hotfix report](broadcast-performance-report.md#phase-2-runtime-hotfix) for browser results and the remaining physical retest.
+

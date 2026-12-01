@@ -1,9 +1,10 @@
 import type { OcrTimings, ScanFrame } from '../adapters/PerceptionAdapter'
 import type { Policy } from '../core/policy'
 import type { Region } from '../core/boxTracker'
+import type { VisionFault } from './visionFault'
 
 export type AdapterName = 'mock' | 'paddle' | 'face'
-export interface AdapterStatus { name: AdapterName; ok: boolean; error?: string; backend?: string }
+export interface AdapterStatus { name: AdapterName; ok: boolean; fault?: VisionFault; backend?: string }
 export interface VisionRegion extends Region { stage?: 'recognized' | 'unreadable' | 'classified' }
 export interface ScanDiagnostics extends OcrTimings {
   faceMs: number
@@ -13,7 +14,7 @@ export interface ScanDiagnostics extends OcrTimings {
   sensitive: number
 }
 export type Request =
-  | { type: 'INIT'; adapter?: AdapterName; adapters?: AdapterName[]; policy: Policy }
+  | { type: 'INIT'; adapter?: AdapterName; adapters?: AdapterName[]; policy: Policy; forceWasm?: boolean }
   | { type: 'UPDATE_POLICY'; policy: Policy }
   | { type: 'SCAN_FRAME'; frame: ScanFrame }
 
@@ -33,4 +34,4 @@ export interface ScanResult {
 export type Response =
   | { type: 'READY'; adapters: AdapterStatus[]; aiActive: boolean }
   | ScanResult
-  | { type: 'ERROR'; message: string }
+  | { type: 'ERROR'; fault: VisionFault }

@@ -6,7 +6,7 @@ export default defineConfig({
   worker: { format: 'es' },
   plugins: [react(), VitePWA({
     includeManifestIcons: false,
-    registerType: 'autoUpdate',
+    registerType: 'prompt',
     manifest: {
       name: 'AirGap Shield', short_name: 'AirGap Shield',
       description: 'Local screen redaction studio', display: 'standalone',
@@ -16,6 +16,10 @@ export default defineConfig({
       })),
     },
     workbox: {
+      // Keep the old cache and its lazy worker chunks available to open tabs.
+      // A new release activates after the old clients close.
+      skipWaiting: false,
+      clientsClaim: true,
       globIgnores: ['assets/ort-*.wasm'],
       maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
       globPatterns: ['**/*.{html,js,mjs,css,woff2,png,svg,webmanifest,onnx,wasm,task,bin,tflite,txt}'],
