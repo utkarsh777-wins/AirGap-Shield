@@ -6,6 +6,11 @@ const all: Policy = { enabled: kinds }
 const fixed = new Date('2026-11-30T10:00:00.000Z')
 
 describe('sanitizeTextPayload', () => {
+  it('removes the full quoted value of a multiword credential assignment', () => {
+    const result = sanitizeTextPayload('DB_PASSWORD="fictional passphrase only"', { enabled: ['env'] })
+    expect(result.sanitizedText).toBe('DB_PASSWORD="[REDACTED_ENV_SECRET]"')
+    expect(JSON.stringify(result.auditEntries)).not.toContain('fictional')
+  })
   it('keeps inline field labels and removes complete values from the payload', () => {
     const raw = 'Name: Anika Shah  ID No: A42\nAddress: 12 Park Road\nPhone: (202) 555-0107'
     expect(sanitizeTextPayload(raw, all, fixed).sanitizedText).toBe(

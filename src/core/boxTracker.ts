@@ -18,7 +18,7 @@ export class BoxTracker {
   private sequence = 0
   constructor(private readonly hold = 400, private readonly spatial = false) {}
 
-  update(timestamp: number, regions: readonly Region[]) {
+  update(timestamp: number, regions: readonly Region[], hold = this.hold) {
     if (!this.spatial) this.active(timestamp)
     const matched = new Set<string>()
     for (const next of regions) {
@@ -41,13 +41,19 @@ export class BoxTracker {
       const region = { ...next, id }
       this.tracks.set(id, { seen: timestamp, region: prev ? smooth(prev.region, region) : region })
     }
-    this.active(timestamp)
+    this.active(timestamp, hold)
   }
 
-  active(timestamp: number): Region[] {
+  active(timestamp: number, hold = this.hold): Region[] {
     for (const [id, track] of this.tracks) {
-      if (timestamp - track.seen > this.hold) this.tracks.delete(id)
+      if (timestamp - track.seen > hold) this.tracks.delete(id)
     }
     return [...this.tracks.values()].map(track => ({ ...track.region }))
+  }
+
+  oldestAge(timestamp: number): number {
+    let age = 0
+    for (const track of this.tracks.values()) age = Math.max(age, timestamp - track.seen)
+    return age
   }
 }

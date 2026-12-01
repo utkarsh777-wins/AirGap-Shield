@@ -1,15 +1,35 @@
-import type { ScanFrame } from '../adapters/PerceptionAdapter'
+import type { OcrTimings, ScanFrame } from '../adapters/PerceptionAdapter'
 import type { Policy } from '../core/policy'
 import type { Region } from '../core/boxTracker'
 
 export type AdapterName = 'mock' | 'paddle' | 'face'
-export interface AdapterStatus { name: AdapterName; ok: boolean; error?: string }
+export interface AdapterStatus { name: AdapterName; ok: boolean; error?: string; backend?: string }
+export interface ScanDiagnostics extends OcrTimings {
+  faceMs: number
+  riskMs: number
+  detectedText: number
+  recognizedText: number
+  sensitive: number
+}
 export type Request =
   | { type: 'INIT'; adapter?: AdapterName; adapters?: AdapterName[]; policy: Policy }
   | { type: 'UPDATE_POLICY'; policy: Policy }
   | { type: 'SCAN_FRAME'; frame: ScanFrame }
 
+export interface ScanResult {
+  type: 'SCAN_RESULT'
+  timestamp: number
+  frameId?: number
+  revision?: number
+  regions: Region[]
+  observations: Region[]
+  unreadable: Region[]
+  adapters: AdapterStatus[]
+  latency: number
+  diagnostics: ScanDiagnostics
+}
+
 export type Response =
   | { type: 'READY'; adapters: AdapterStatus[]; aiActive: boolean }
-  | { type: 'SCAN_RESULT'; timestamp: number; regions: Region[]; observations: Region[]; latency: number }
+  | ScanResult
   | { type: 'ERROR'; message: string }

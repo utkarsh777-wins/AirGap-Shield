@@ -1,4 +1,4 @@
-import { FaceDetector, FilesetResolver } from '@mediapipe/tasks-vision'
+import { FaceDetector } from '@mediapipe/tasks-vision'
 import type { Observation, PerceptionAdapter, ScanFrame } from './PerceptionAdapter'
 
 const WASM_ROOT = '/models/mediapipe'
@@ -6,13 +6,16 @@ const MODEL = '/models/mediapipe/blaze_face_short_range.tflite'
 
 /** BlazeFace short-range via MediaPipe Tasks, running on-device. */
 export class MediaPipeFaceAdapter implements PerceptionAdapter {
+  readonly backend = 'wasm CPU'
   private detector?: FaceDetector
 
   async init(): Promise<void> {
-    const vision = await FilesetResolver.forVisionTasks(WASM_ROOT)
-    // The local Emscripten loader needs an explicit export in module workers.
-    // Restore the factory on every init because MediaPipe clears it after use.
-    const loader = await import(/* @vite-ignore */ vision.wasmLoaderPath)
+    // The vendored SIMD runtime is an ES module. Load it directly from its
+    // public URL and skip Tasks Vision's classic-script loader. Its fallback
+    // dynamic import can be rewritten by Vite into a public-asset module import.
+    const loaderUrl = new URL(WASM_ROOT + '/vision_wasm_internal.js', self.location.origin).href
+    const loader = await import(/* @vite-ignore */ loaderUrl)
+    if (typeof loader.default !== 'function') throw new Error('Local MediaPipe module factory is unavailable.')
     const runtime = self as typeof self & { ModuleFactory: unknown; Module: object }
     runtime.ModuleFactory = loader.default
     runtime.Module = {
@@ -21,7 +24,10 @@ export class MediaPipeFaceAdapter implements PerceptionAdapter {
         else console.error(message)
       },
     }
-    this.detector = await FaceDetector.createFromOptions(vision, {
+    this.detector = await FaceDetector.createFromOptions({
+      wasmLoaderPath: '',
+      wasmBinaryPath: WASM_ROOT + '/vision_wasm_internal.wasm',
+    }, {
       baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' },
       runningMode: 'IMAGE',
       minDetectionConfidence: 0.5,
@@ -39,15 +45,17 @@ export class MediaPipeFaceAdapter implements PerceptionAdapter {
     for (const [index, detection] of result.detections.entries()) {
       const box = detection.boundingBox
       if (!box) continue
+      const x = Math.max(0, box.originX / width)
+      const y = Math.max(0, box.originY / height)
+      const w = Math.min(1, (box.originX + box.width) / width) - x
+      const h = Math.min(1, (box.originY + box.height) / height) - y
+      if (w <= 0 || h <= 0) continue
       observations.push({
         id: 'face-' + index,
         text: '',
         type: 'face',
         confidence: detection.categories[0]?.score ?? 1,
-        x: Math.max(0, box.originX / width),
-        y: Math.max(0, box.originY / height),
-        w: Math.min(1, box.width / width),
-        h: Math.min(1, box.height / height),
+        x, y, w, h,
       })
     }
     return observations

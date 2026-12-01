@@ -1,6 +1,16 @@
 import type { Region } from '../core/boxTracker'
 import type { Style } from '../store/session'
 
+export function paintPrivacyScreen(ctx: CanvasRenderingContext2D) {
+  const { width, height } = ctx.canvas
+  ctx.fillStyle = '#090b0e'
+  ctx.fillRect(0, 0, width, height)
+  ctx.fillStyle = '#e9edf2'
+  ctx.font = '600 24px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText('Privacy hold', width / 2, height / 2)
+}
+
 // Fast mask painting: downsample only the mask rectangle into a reusable offscreen
 // canvas, then upscale it with smoothing (blur) or nearest-neighbour (pixelate).
 // This avoids the expensive per-frame `ctx.filter = blur()` path on low-end devices.

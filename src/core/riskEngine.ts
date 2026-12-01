@@ -66,7 +66,7 @@ const rules: Rule[] = [
   { kind: 'discord-token', pattern: /\b(?:mfa\.[\w-]{30,}|[\w-]{23,28}\.[\w-]{6}\.[\w-]{24,})\b/g },
   { kind: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g },
   { kind: 'api-key', pattern: /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b|(?:sk-|ghp_|AIza)[A-Za-z0-9_-]{8,})/g },
-  { kind: 'env', pattern: /\b[A-Z_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_0-9]*\s*=\s*["']?(?<value>[^\s"'#]+)/gi },
+  { kind: 'env', pattern: /\b[A-Z_]*(?:SECRET|TOKEN|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_0-9]*[ \t]*=[ \t]*(?:"(?<doubleQuoted>(?:\\.|[^"\\\r\n])*)"|'(?<singleQuoted>[^'\r\n]*)'|(?<value>[^\s"'#]+))/gi },
   // AADHAAR_VERHOEFF: only UIDAI-checksum-valid 12-digit candidates are masked.
   { kind: 'aadhaar', pattern: /(?<!\d)\b\d{4} ?\d{4} ?\d{4}\b(?!\d)/g, accept: verhoeff },
   { kind: 'pan', pattern: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
@@ -85,21 +85,37 @@ const rules: Rule[] = [
 ]
 
 const fieldLabels = {
-  name: String.raw`(?:student\s+|full\s+)?name`,
-  'id-number': String.raw`(?:registration|reg\.?|roll|id)\s*(?:number|no\.?|#)`,
+  name: String.raw`(?:(?:student|participant|full|father(?:['’]s)?|mother(?:['’]s)?|guardian(?:['’]s)?|parent(?:['’]s)?)\s+name|name|[sd]\s*[/.]\s*o\.?)`,
+  'id-number': String.raw`(?:student\s+id(?:\s*(?:number|no\.?|#))?|(?:registration|reg\.?|roll|id)\s*(?:number|no\.?|#))`,
   dob: String.raw`(?:d\.?o\.?b\.?|date\s+of\s+birth)`,
-  address: String.raw`address`,
+  'expiry-date': String.raw`(?:valid\s+(?:up\s*to|until|through)|expir(?:y|ation)(?:\s+date)?)`,
+  address: String.raw`(?:(?:residential|home|postal|permanent)\s+address|address|c\s*[/.]\s*o\.?)`,
   phone: String.raw`(?:phone|mobile)(?:\s+(?:number|no\.?))?`,
+  email: String.raw`e[ -]?mail(?:\s+address)?`,
 } satisfies Partial<Record<RiskKind, string>>
 const fieldLabel = Object.values(fieldLabels).join('|')
 const labelOnly = new RegExp(`^(?:${fieldLabel})[\\s:：=#.–-]*$`, 'i')
+const fieldStart = new RegExp(`^(?:${fieldLabel})[ \\t]*[:：=]`, 'i')
 const inlineFields = Object.entries(fieldLabels).map(([kind, label]) => ({
   kind: kind as keyof typeof fieldLabels,
+  label: new RegExp(`^(?:${label})[\\s:：=#.–-]*$`, 'i'),
   pattern: new RegExp(String.raw`(?:^[ \t]*|(?<=[ \t])(?=(?:${label})[ \t]*[:：=]))(?:${label})(?:[ \t]*[:：=–-][ \t]*|[ \t]+)(?<value>\S[^\r\n]*?)(?=[ \t]+(?:${fieldLabel})[ \t]*[:：=]|[ \t]*$)`, 'gim'),
 }))
 
 export function isFieldLabel(text: string): boolean {
   return labelOnly.test(text.trim())
+}
+
+export function startsWithFormField(text: string): boolean {
+  return isFieldLabel(text) || fieldStart.test(text.trim())
+}
+
+export function formFieldKind(text: string): RiskKind | undefined {
+  return inlineFields.find(field => field.label.test(text.trim()))?.kind
+}
+
+export function looksLikeAddressLine(text: string): boolean {
+  return /\b(?:street|road|lane|avenue|drive|ward|sector|block|floor|apartment|flat|district|city|village|colony|postal|pin|zip|p\.?\s*o\.?)\b|\b\d{5,6}\b|\p{L}[\p{L} .'-]+,\s*[\p{L}\p{N}]/iu.test(text)
 }
 
 export function detect(text: string, policy: Policy): Finding[] {
@@ -118,7 +134,8 @@ export function detect(text: string, policy: Policy): Finding[] {
   for (const rule of rules) {
     if (!policy.enabled.includes(rule.kind)) continue
     for (const match of text.matchAll(rule.pattern)) {
-      const value = match.groups?.value ?? match[0]
+      const value = match.groups?.value ?? match.groups?.doubleQuoted ?? match.groups?.singleQuoted ?? match[0]
+      if (!value) continue
       const start = match.index! + match[0].lastIndexOf(value)
       const end = start + value.length
       if (rule.kind === 'entropy' && entropy(value) < (policy.entropyThreshold ?? 3.7)) continue
@@ -132,10 +149,19 @@ export function detect(text: string, policy: Policy): Finding[] {
   for (const { kind, pattern } of inlineFields) {
     if (!policy.enabled.includes(kind)) continue
     for (const match of text.matchAll(pattern)) {
-      const value = match.groups!.value
+      let value = match.groups!.value
       if (isFieldLabel(value) || !/[\p{L}\p{N}]/u.test(value)) continue
-      if ((kind === 'dob' || kind === 'phone') && !/\d/.test(value)) continue
+      if ((kind === 'dob' || kind === 'expiry-date' || kind === 'phone') && !/\d/.test(value)) continue
+      if (kind === 'email' && !value.includes('@')) continue
+      if (kind === 'name' && !/\p{L}/u.test(value)) continue
       const start = match.index! + match[0].lastIndexOf(value)
+      if (kind === 'address') {
+        for (let i = 0; i < 3; i++) {
+          const continuation = /^\r?\n[ \t]*(\S[^\r\n]*)/.exec(text.slice(start + value.length))
+          if (!continuation || !looksLikeAddressLine(continuation[1]) || startsWithFormField(continuation[1])) break
+          value += continuation[0]
+        }
+      }
       const field = { kind, value, start, end: start + value.length }
       if (findings.some(f => f.start === field.start && f.end === field.end)) continue
       for (let i = findings.length - 1; i >= 0; i--) {

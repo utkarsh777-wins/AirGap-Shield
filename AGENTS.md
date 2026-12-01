@@ -1,54 +1,51 @@
-# Task: Broadcast-Studio Redesign, Icon System, 3-Mode Refactor & Performance Fixes
+# Task: Fix Real Live Detection, Remove Demo/Mock UI Clutter, Upgrade Studio Interactivity & Write README.md
 
-Refactor the AirGap Shield WebApp into a polished, minimalist broadcast-studio interface, restructure the modes into **Gaming**, **Work**, and **Content Studio**, and proactively fix performance and UX bottlenecks discovered along the way.
+Audit and upgrade AirGap Shield from commit `c140012` so real webcam and screen-capture redaction works reliably, the studio feels like a live reactive application rather than a static page, all demo/mock UI clutter is removed from production views, and the repo has a proper `README.md`.
 
-## 1. Visual Theme & Layout System
-Adopt a high-contrast, minimalist dark broadcast-studio aesthetic (think OBS meets Linear):
-- **Palette:**
-  - App background: `#090b0e` (deep obsidian)
-  - Elevated panels/cards: `#12161c` (charcoal slate)
-  - Subtle borders: `1px solid #222935`
-  - Primary accent (active states, primary buttons): `#d4a359` (muted ochre gold)
-  - Safe/Online/Offline-ready indicator: `#34d399`
-  - Active redaction/alert badge: `#f87171`
-  - Typography: Clean sans-serif for UI; monospace (`ui-monospace`) for FPS, latency, regex rules, and audit logs.
-- **Top Header Bar (compact, 52px height):**
-  - Left: Minimalist shield mark + app title + `Offline Ready` / `Offline` status pill.
-  - Center: Segmented source switcher (`Webcam`, `Screen Capture`, `Demo Feed`).
-  - Right: Compact monospace telemetry (`FPS`, `Scan ms`, `Masks`) + `Broadcast Output` button.
-- **Main Workspace (2-column on desktop, stacked on mobile with zero horizontal overflow at 390px):**
-  - **Left/Center Stage (~70% width):** Clean 16:9 canvas container with a subtle live status pill in the top-left corner and a **floating bottom dock** containing: Mask Style (`Blur`, `Pixelate`, `Solid`), `1s Broadcast Buffer` toggle, `Clear Manual Zones`, and `Copy Safe Frame`.
-  - **Right Control Rail (~30% width, 340–380px, cleanly scrollable):**
-    1. **Mode Switcher ("What are you using this for?"):** 3 crisp tabs/cards with icons: **Gaming**, **Work**, and **Content Studio**.
-    2. **Mode-Adaptive Controls:**
-       - In **Gaming** and **Work**: Keep it clean and distraction-free—show editable **Blacklist (Auto-Blur)** and **Whitelist (Never Blur)** pill chips with `+ Add keyword/rule` inputs.
-       - In **Content Studio**: Unlock deep customization—blur intensity slider, scan interval control, broadcast buffer delay slider (`0ms`–`1500ms`), per-category toggles (`OTPs`, `IPs`, `API Keys/Secrets`, `IDs & Cards`, `Phone/Call Banners`, `Faces`, `NSFW/Sensitive`), custom regex/keyword builder, and JSON policy import/export.
-    3. **Detected Regions & Audit Log (collapsible bottom drawer):** Lists active masked/unblurred regions with one-click Lock/Unblur toggles and a `Download Audit Log (JSON)` button (never store raw secret values in the log).
+## 1. Diagnose & Fix Real Live Detection (`MediaPipeFaceAdapter` + `OnnxPaddleAdapter`)
+1. **Check Webcam Mirroring Bug:** Verify that frames sent to `OnnxPaddleAdapter` and `MediaPipeFaceAdapter` are **never** horizontally mirrored before inference (mirrored text breaks OCR completely). If the user-facing webcam preview is mirrored for comfort, keep OCR/face inference on the unmirrored source frame and flip only the rendered display coordinates cleanly.
+2. **Verify & Tune Live OCR & Face Blur:**
+   - Ensure **Work** mode is the default mode on first load (not `Gaming`, which skips faces, IDs, and credentials).
+   - Audit `OnnxPaddleAdapter` preprocessing (frame scaling, DBNet thresholds, crop padding, and box persistence across frames) so printed text on both **Screen Capture** (e.g., `.env` files, API keys, emails, cards, Aadhaar, OTPs) and **Webcam** (flat printed text/IDs) reliably detects and stays masked without flickering between ~500ms scan cycles.
+   - Add **box persistence / TTL smoothing** (e.g., hold active OCR/face masks for ~800–1200ms after last detection with smooth interpolation) so masks don't flash off between scans.
+   - Add a **Live Detection Test / Vision Overlay** toggle inside the studio dock (off by default, or toggleable with one click) that draws subtle bounding outlines around raw detected text/face boxes and shows a live scan pulse so the user can immediately verify what the local AI is seeing on camera or screen.
+3. **Deduplicate Precache & Clean Stray Artifacts:**
+   - Fix the duplicate 27.42 MiB ORT WASM copy in the Vite/Workbox precache (currently 75.56 MiB total; deduplicate so only one ORT runtime set is precached).
+   - Remove stray `dist/check.mjs` or any leftover debug scripts so builds stay clean.
 
-## 2. Centralized Icon Registry
-- Install `lucide-react` if not present.
-- Create `src/components/icons.ts` exporting a clean, consistent icon map:
-  - Sources: `Camera`, `Monitor`, `PlaySquare`, `Radio`
-  - Modes: `Gamepad2` (Gaming), `Briefcase` (Work), `SlidersHorizontal` (Content Studio)
-  - Controls & Status: `Shield`, `ShieldAlert`, `Eye`, `EyeOff`, `Lock`, `Unlock`, `Plus`, `X`, `Download`, `Copy`, `Trash2`, `WifiOff`, `Activity`
-- Enforce consistent sizing (`w-4 h-4` in buttons/chips, `w-5 h-5` in headers) and remove any raw emojis or inconsistent SVGs.
+## 2. Remove All "Demo" and "Mock" Clutter From the Production UI
+- **Live Studio (`/`, `/studio`):**
+  - Remove the `Demo Feed` button from the top source switcher (keep only real sources: **Webcam** and **Screen Capture**).
+  - Remove any visible "Mock", "Demo", or "Simulated" labels/triggers from the live UI. Keep internal mock adapters strictly for Vitest unit tests (`*.test.ts`), not exposed as user-facing controls.
+  - When no source is active yet, render an interactive launch state inside the 16:9 stage with clear primary buttons to **Start Webcam** or **Share Screen** (plus quick keyboard/drag instructions).
+- **Agent Guard (`/agent`):**
+  - Keep real image upload, clipboard paste (`Ctrl+V`), drag-and-drop image support, and DOM/page text sanitization front and center. Remove any "Demo/Mock" branding—if keeping a quick-test button for judges, label it cleanly as **Load Test Case** (or remove fake/mock wording entirely).
 
-## 3. Mode Refactor in `src/core/riskEngine.ts`
-- Refactor presets to `gaming`, `work`, and `studio`:
-  - **`gaming`**: Auto-blurs `OTP`, `IPV4`, `IPV6`, `EMAIL`, `DISCORD_TOKEN`; whitelists short game scores/timers/HUD numbers.
-  - **`work`** (covers Work + IRL streams): Auto-blurs `API_KEY`, `JWT`, `ENV_SECRET`, `HIGH_ENTROPY`, `AADHAAR`, `PAN`, `UPI_ID`, `CREDIT_CARD`, `PHONE_CALL_BANNER`, `FACE`, and includes a clean `NSFW_SENSITIVE` category hook for the vision adapter; whitelists `localhost` / `127.0.0.1`.
-  - **`studio`** (`Content Studio`): Starts from full customizability—lets users toggle any category, adjust entropy/confidence thresholds, and add custom blacklist/whitelist keywords or regexes dynamically.
-- Support dynamic custom blacklist keywords (case-insensitive match) and custom whitelist keywords (always overrides detection) in the risk engine and worker.
-- Update all Vitest unit tests to match `gaming` / `work` / `studio` and add tests for custom blacklist/whitelist overrides and audit log sanitization.
+## 3. Make the UI Feel Alive, Interactive & Responsive (Not a Static Page)
+Preserve the dark obsidian + ochre gold palette (`#090b0e`, `#12161c`, `#d4a359`), and upgrade the interactivity and visual feedback:
+- **Populate Active Protection Chips in the Right Rail:**
+  - Under **Blacklist (AUTO-BLUR)**, render the active mode's real enabled categories as interactive toggleable pills (e.g., in `Work`: `Faces`, `API Keys`, `Emails`, `Cards (Luhn)`, `Aadhaar (Verhoeff)`, `PAN`, `UPI`, `OTPs`, `Phone/Calls`, plus any user-added custom keywords with an `×` remove button).
+  - Under **Whitelist (NEVER BLUR)**, render the active mode's real built-in exceptions (e.g., `localhost`, `127.0.0.1`, game scores/timers, Tap-to-Unblur overrides) as removable chips so neither section looks dead or empty.
+- **Live Telemetry & Reactive Feedback:**
+  - Add a subtle live scanning indicator (animated pulse dot while worker is scanning) and flash/highlight the `Masks` counter + toast notification whenever a new secret or face is caught and blurred.
+  - Add smooth micro-transitions on mode switches, button clicks, drawer expand/collapse, and floating dock hover states.
+  - In **Detected Regions & Audit Log**, keep it visible/scannable with live region cards (category badge, confidence/source, one-click `Reveal` / `Lock` button) so users see real-time feedback the second anything is masked.
 
-## 4. Autonomous Midway Performance & Stability Fixes
-Audit the existing codebase as you refactor and apply these fixes:
-1. **Fix Webcam Lag (Decouple Preview vs. Buffer):** Keep the user's local webcam preview 100% real-time (zero delay) so it never feels sluggish; apply the 1-second safety buffer strictly to the outgoing broadcast/buffer path.
-2. **Cap Webcam Resolution:** Constrain `getUserMedia` to `width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }` so oversized frames don't choke `createImageBitmap()`.
-3. **Fast Canvas Blur:** Replace heavy `ctx.filter = 'blur()'` with a fast downscale-upscale offscreen canvas blur on only the masked rectangles (`imageSmoothingEnabled = true`) to maintain smooth 30+ FPS.
-4. **Offline Model Cache Limit:** In `vite.config.ts`, set Workbox `maximumFileSizeToCacheInBytes: 50 * 1024 * 1024` so future ONNX/MediaPipe weights precache cleanly offline.
-5. **General Polish:** Fix any responsive overflow, keyboard focus/accessibility issues, or memory leaks (ensure `ImageBitmap.close()` and media tracks stop cleanly when switching sources).
+## 4. Write a Comprehensive `README.md`
+Create a crisp, well-structured `README.md` at the repo root covering:
+- **Project Overview:** AirGap Shield — Offline-First, On-Device Visual & Text Privacy Firewall (built for Problem Statement 09: On-Device PII & Credential Redactor for Browser Agents, extended to real-time creator/OBS streams).
+- **Key Features:** Dual workspaces (`Live Studio` & `Agent Guard`), 3 adaptive modes (`Work`, `Gaming`, `Content Studio`), decoupled 0ms preview vs. 1s broadcast safety buffer, Tap-to-Unblur & manual lock zones, zero-secret JSON Audit Log, and 100% offline PWA execution after first load.
+- **Architecture & Local AI Stack:** Clean diagram + breakdown of MediaPipe BlazeFace, PaddleOCR ONNX (`onnxruntime-web` WebGPU/WASM), and `<5ms` deterministic Risk Engine (Regex, Shannon Entropy, Luhn, Verhoeff).
+- **Live Streaming / OBS Integration:** Clear 4-step guide for capturing `/output` via OBS Window Capture for YouTube Live, Twitch, or OBS Virtual Camera (Meet/Zoom/Discord).
+- **Local Development, Testing & Deployment:** Exact `npm install`, `npm run dev`, `npm run test -- --run`, `npm run build`, `npm run preview`, and Vercel deployment instructions (including `vercel.json` headers).
 
 ## 5. Verification
 - Run `npx tsc --noEmit && npm run test -- --run && npm run build`.
-- Fix all errors until 100% green, commit cleanly, and log the redesign + performance fixes in `docs/ai-workflow.md`.
+- Fix any broken tests (update tests that previously clicked `Demo Feed` in the UI so they test real source states cleanly, while keeping unit tests for scanner/riskEngine/sanitizer passing).
+- Verify in headless Chrome at desktop and `390px` mobile width that `/`, `/studio`, `/agent`, and `/output` load with zero console errors and zero overflow, and confirm the reduced precache size.
+- Commit cleanly and update `docs/ai-workflow.md`.
+
+## Extra Fixes
+- **Face Blur Default:** Keep `Faces` OFF by default in Live Studio (`Work` and `Gaming` modes) so the user's own webcam face isn't blurred unexpectedly; keep it toggleable in the right rail and ON by default in Agent Guard (`/agent`).
+- **Field-Label PII Redaction:** In `src/core/riskEngine.ts` and the OCR post-processor, detect ID/form labels (`student name`, `name`, `registration number`, `reg no`, `roll no`, `id no`, `dob`, `address`, `phone`) and automatically redact the value on the same line or in the nearest adjacent OCR bounding box to the right/below.
+- **Keep Printed-Text Testing Easy:** Ensure the Vision Overlay toggle shows raw OCR text boxes so we can verify OCR accuracy live on screen capture and flat printed cards.

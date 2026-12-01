@@ -4,7 +4,6 @@ import type { AuditAction, AuditEntry } from '../core/audit'
 import { auditEntry } from '../core/audit'
 import { studioPolicy, type Policy, type Preset } from '../core/policy'
 import type { Settings, Source, Style } from '../store/session'
-import { WIDTH, HEIGHT } from '../core/frame'
 import { Monitor } from './Monitor'
 import { PolicyControls, downloadJson } from './PolicyControls'
 import { RegionDrawer } from './RegionDrawer'
@@ -68,7 +67,7 @@ export function Studio() {
   const broadcast = useRef<Window | null>(null)
 
   const settings: Settings = { policy, interval, intensity, preset: mode, delay, style, zones, revealed, overlay }
-  const { stats, state, visible, output, outputReady, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
+  const { stats, state, visible, getProtectedFrame, paintOutput, projector, aiActive, aiNote } = useMonitor(canvas, capture.source, capture.video, settings)
 
   const appendAudit = (action: AuditAction, label: string, nextMode: Preset = mode, nextSource: Source = capture.source) =>
     setAudit(previous => [...previous, auditEntry(action, label, nextMode, nextSource)].slice(-200))
@@ -96,7 +95,7 @@ export function Studio() {
     seen.current = new Set(detectable.map(region => region.id))
     if (!fresh.length) return
     setCaught(value => value + 1)
-    setToast(fresh.length + ' new region' + (fresh.length === 1 ? '' : 's') + ' protected.')
+    setToast(fresh.length + ' new region' + (fresh.length === 1 ? '' : 's') + ' detected in preview.')
     setAudit(previous => [...previous, ...fresh.map(region => auditEntry('detected', region.label, mode, capture.source))].slice(-200))
   }, [stats.regions])
 
@@ -175,13 +174,17 @@ export function Studio() {
   const toggleBuffer = () => setDelay(previous => previous > 0 ? 0 : 1000)
 
   const copySafeFrame = async () => {
-    const frame = output.current
-    if (!frame || !outputReady.current) { setToast('The safe output is still starting.'); return }
+    const frame = getProtectedFrame()
+    if (!frame) { setToast('Copy unavailable while broadcast is held.'); return }
     try {
-      const blob = await new Promise<Blob | null>(resolve => frame.toBlob(resolve, 'image/png'))
+      const blob = await new Promise<Blob | null>(resolve => frame.canvas.toBlob(resolve, 'image/png'))
+      if (performance.now() >= frame.expires || getProtectedFrame()?.epoch !== frame.epoch) {
+        setToast('The broadcast frame expired or changed.')
+        return
+      }
       if (!blob || !navigator.clipboard?.write) throw new Error('Clipboard images unavailable')
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      setToast('Safe frame copied to the clipboard.')
+      setToast('Protected broadcast frame copied.')
     } catch {
       setToast('Image clipboard access is unavailable here. Use Broadcast Output instead.')
     }
@@ -200,12 +203,13 @@ export function Studio() {
         window.removeEventListener('message', onMessage)
         return
       }
-      const stage = win.document.querySelector<HTMLCanvasElement>('canvas[data-airgap-output]')
+      let stage: HTMLCanvasElement | null
+      try { stage = win.document.querySelector<HTMLCanvasElement>('canvas[data-airgap-output]') }
+      catch { window.removeEventListener('message', onMessage); return }
       if (!stage) { window.setTimeout(attach, 120); return }
       attached = true
-      stage.width = WIDTH
-      stage.height = HEIGHT
       projector.current = stage
+      paintOutput(stage)
       setBroadcasting(true)
       window.removeEventListener('message', onMessage)
       win.addEventListener('beforeunload', () => {
@@ -213,8 +217,8 @@ export function Studio() {
         broadcast.current = null
         setBroadcasting(false)
       }, { once: true })
-      win.postMessage({ type: 'airgap-output-live' }, window.location.origin)
-      setToast('Broadcast Output is live in the new window.')
+      win.postMessage({ type: 'airgap-output-attached' }, window.location.origin)
+      setToast('Broadcast window attached.')
     }
     const onMessage = (event: MessageEvent) => {
       if (event.source !== win || event.origin !== window.location.origin) return
@@ -226,7 +230,8 @@ export function Studio() {
 
   const downloadAudit = () => downloadJson('airgap-audit-log.json', audit)
   const activeMasks = stats.regions.filter(region => !revealed.has(region.id)).length
-  const visionStatus = aiActive ? 'On-Device AI Active' : capture.source === 'idle' ? 'Choose a source' : 'Vision starting / limited'
+  const visionStatus = aiActive ? 'Required models ready' : capture.source === 'idle' ? 'Choose a source'
+    : aiNote === 'Loading local models…' ? aiNote : 'Vision degraded'
 
   return <>
     <header className="topbar studio-topbar"><div className="top-inner">
@@ -249,12 +254,12 @@ export function Studio() {
           <I.BrainCircuit/><span>{visionStatus}</span>
         </span>
         <div className="telemetry" aria-label="Live telemetry">
-          <span><span className="telemetry-label">FPS</span><strong>{stats.fps}</strong></span>
+          <span><span className="telemetry-label">Source FPS</span><strong>{stats.fps ?? '—'}</strong></span>
           <span><span className="telemetry-label">Scan</span><strong>{stats.latency ? stats.latency.toFixed(1) : '—'}</strong><span className="telemetry-label">ms</span></span>
           <span key={caught} className={'masks-metric' + (caught ? ' caught' : '')}><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
         </div>
-        <button aria-label={broadcasting ? 'Output Live' : 'Broadcast Output'} className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
-          <I.Radio/><span className="broadcast-label">{broadcasting ? 'Output Live' : 'Broadcast Output'}</span>
+        <button aria-label="Broadcast Output" className={'broadcast-btn' + (broadcasting ? ' live' : '')} onClick={openBroadcast}>
+          <I.Radio/><span className="broadcast-label">{broadcasting ? 'Output attached' : 'Broadcast Output'}</span>
         </button>
       </div>
     </div></header>

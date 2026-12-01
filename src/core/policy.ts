@@ -1,4 +1,4 @@
-export const kinds = ['aadhaar', 'pan', 'upi', 'otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token', 'jwt', 'api-key', 'env', 'entropy', 'phone', 'dob', 'name', 'id-number', 'address', 'credit-card', 'call-banner', 'face', 'nsfw-sensitive'] as const
+export const kinds = ['aadhaar', 'pan', 'upi', 'otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token', 'jwt', 'api-key', 'env', 'entropy', 'phone', 'dob', 'expiry-date', 'name', 'id-number', 'address', 'credit-card', 'call-banner', 'face', 'nsfw-sensitive'] as const
 export type RiskKind = typeof kinds[number]
 export type RuleList = 'blacklist' | 'whitelist' | 'blacklistRegex' | 'whitelistRegex'
 export interface Policy extends Partial<Record<RuleList, readonly string[]>> {
@@ -11,14 +11,14 @@ export type ActivePolicy = Policy
 
 export const presets = {
   gaming: { enabled: ['otp', 'ipv4', 'ipv6', 'email', 'discord', 'discord-token'], whitelistRegex: ['^\\d{1,3}:\\d{2}$', '^\\d{1,3}\\s*[-–]\\s*\\d{1,3}$'] },
-  work: { enabled: ['email', 'otp', 'ipv4', 'ipv6', 'api-key', 'jwt', 'env', 'entropy', 'aadhaar', 'pan', 'upi', 'credit-card', 'phone', 'dob', 'name', 'id-number', 'address', 'call-banner', 'face', 'nsfw-sensitive'], whitelist: ['localhost', '127.0.0.1'] },
+  work: { enabled: ['email', 'otp', 'ipv4', 'ipv6', 'api-key', 'jwt', 'env', 'entropy', 'aadhaar', 'pan', 'upi', 'credit-card', 'phone', 'dob', 'expiry-date', 'name', 'id-number', 'address', 'call-banner', 'face', 'nsfw-sensitive'], whitelist: ['localhost', '127.0.0.1'] },
   studio: { enabled: kinds },
 } as const satisfies Record<string, Policy>
 export type Preset = keyof typeof presets
 
 export function studioPolicy(preset: Preset): Policy {
-  if (preset !== 'work') return { ...presets[preset] }
-  return { ...presets.work, enabled: presets.work.enabled.filter(kind => kind !== 'face') }
+  const policy: Policy = presets[preset]
+  return { ...policy, enabled: policy.enabled.filter(kind => kind !== 'nsfw-sensitive' && (preset !== 'work' || kind !== 'face')) }
 }
 
 const listSchema = { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 256 } }

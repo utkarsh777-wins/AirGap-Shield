@@ -60,7 +60,7 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
   }
 
   const toggleBox = (region: Region) => {
-    setHint(settings.revealed.has(region.id) ? 'Region re-locked' : 'Unblurred (tap to re-lock)')
+    setHint(settings.revealed.has(region.id) ? 'Preview region re-locked' : 'Revealed in local preview')
     toggle(region)
   }
 
@@ -95,7 +95,7 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
           onPointerUp={finish}
           onPointerCancel={() => { drag.current = null; setDraft(null) }}>
           <canvas width={WIDTH} height={HEIGHT} ref={canvas}
-            aria-label="Local redaction preview. Tap a mask to toggle it or drag to lock an area."/>
+            aria-label="Local preview. It can show sensitive content. Tap a mask to toggle it or drag to lock an area."/>
           <span className={'live-pill' + (state ? ' standby' : '') + (telemetry.scanning ? ' scanning' : '')}><i/>{telemetry.scanning ? 'SCANNING' : state ? 'STANDBY' : 'LIVE'}</span>
           <div className="stage-actions">
             {!idle && <button className="icon-button" aria-label="Stop capture" title="Stop capture" onClick={onStop}><I.Square/></button>}
@@ -117,7 +117,7 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
           {draft && <div className="draft" style={{ left: draft.x * 100 + '%', top: draft.y * 100 + '%', width: draft.w * 100 + '%', height: draft.h * 100 + '%' }}/>}
         </div>
         <div className="stage-dock" role="toolbar" aria-label="Broadcast stage controls">
-          <div className="dock-group" role="group" aria-label="Mask style">
+          <div className="dock-group" role="group" aria-label="Preview mask style">
             {styleChoices.map(({ value, label, icon: Icon }) =>
               <button key={value} className="dock-btn" aria-pressed={settings.style === value}
                 onClick={() => onStyle(value)}><Icon/><span>{label}</span></button>)}
@@ -125,17 +125,29 @@ export function Monitor({ canvas, settings, telemetry, state, regions, toggle, a
           <span className="dock-divider"/>
           <button className="dock-btn" aria-pressed={settings.overlay} onClick={onOverlay}><I.Scan/><span>Vision Overlay</span></button>
           <button className="dock-btn" role="switch" aria-checked={settings.delay > 0}
-            aria-label="1-second broadcast buffer" onClick={onBuffer}><I.Layers/><span>1s Buffer</span></button>
+            aria-label="1-second broadcast buffer" title="Set a minimum release delay for analyzed frames"
+            onClick={onBuffer}><I.Layers/><span>1s Buffer</span></button>
           <span className="dock-divider"/>
           <button className="dock-btn" onClick={onClearZones} disabled={!settings.zones.length}><I.Trash2/><span>Clear zones</span></button>
-          <button className="dock-btn" onClick={onCopyFrame}><I.Copy/><span>Copy frame</span></button>
+          <button className="dock-btn" onClick={onCopyFrame} disabled={telemetry.output === 'held'}><I.Copy/><span>Copy frame</span></button>
         </div>
       </div>
       <div className="stage-foot">
         <span><I.MousePointer2/>Tap a mask to reveal</span>
         <span><I.Scan/>Drag to lock a manual zone</span>
-        <span><I.Activity/>{telemetry.regions.length} in view</span>
+        <span role="status"><I.Shield/>{telemetry.output === 'held' ? 'Broadcast held' : 'Broadcast showing analyzed frame'}</span>
+        <span>Local preview can show sensitive content</span>
       </div>
+      {settings.overlay && <div className="stage-foot" aria-label="Vision diagnostics">
+        <span>Preview {telemetry.renderFps} FPS · Scans {telemetry.inferenceHz.toFixed(1)}/s · Sample {telemetry.samplingMs.toFixed(0)} ms after presentation</span>
+        <span>Released {telemetry.released} · Unsampled {telemetry.skipped} · Rejected {telemetry.rejected}</span>
+        {telemetry.diagnostics && <span>
+          Detection {telemetry.diagnostics.detectorMs.toFixed(0)} ms · Recognition {telemetry.diagnostics.recognitionMs.toFixed(0)} ms ·
+          Face {telemetry.diagnostics.faceMs.toFixed(0)} ms · Risk {telemetry.diagnostics.riskMs.toFixed(1)} ms ·
+          Text {telemetry.diagnostics.recognizedText}/{telemetry.diagnostics.detectedText} recognized · Sensitive {telemetry.diagnostics.sensitive} ·
+          Oldest mask {telemetry.maskAge.toFixed(0)}/{telemetry.maskHold.toFixed(0)} ms
+        </span>}
+      </div>}
     </section>
   </div>
 }

@@ -14,10 +14,26 @@ it.each([
   ['D.O.B.: 12 Mar 2001', 'dob', '12 Mar 2001'],
   ['Address: 12 Park Road, Unit B', 'address', '12 Park Road, Unit B'],
   ['Phone: (202) 555-0107', 'phone', '(202) 555-0107'],
+  ['Guardian Name: Rowan Brook', 'name', 'Rowan Brook'],
+  ['Participant Name: Robin Vale', 'name', 'Robin Vale'],
+  ['Father Name: Rowan Brook', 'name', 'Rowan Brook'],
+  ['S/o: Rowan Brook', 'name', 'Rowan Brook'],
+  ['D/o: Rowan Brook', 'name', 'Rowan Brook'],
+  ['C/o: 84 Paper Lane', 'address', '84 Paper Lane'],
+  ['Roll Number: QA-2R71', 'id-number', 'QA-2R71'],
+  ['Student ID: QA-8E52', 'id-number', 'QA-8E52'],
+  ['Valid Upto: 08/2030', 'expiry-date', '08/2030'],
 ])('detects only the form value in %s', (text, kind, value) => {
   const start = text.indexOf(value)
   expect(detect(text, presets.work)).toEqual([{ kind, value, start, end: start + value.length }])
   expect(detect(text, presets.gaming)).toEqual([])
+})
+
+it('includes aligned address continuations with textual cues and stops at the next field', () => {
+  const text = 'Address: 84 Paper Lane\nUnit 9, North Ward\nExample City 123456\nName: Rowan Brook'
+  expect(detect(text, presets.work).map(({ kind, value }) => [kind, value])).toEqual([
+    ['address', '84 Paper Lane\nUnit 9, North Ward\nExample City 123456'], ['name', 'Rowan Brook'],
+  ])
 })
 
 describe('OCR region detectors', () => {

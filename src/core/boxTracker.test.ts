@@ -1,6 +1,16 @@
 import { expect, it } from 'vitest'
 import { BoxTracker } from './boxTracker'
 
+it('keeps local masks visible through slow rescans and expires missed tracks', () => {
+  const tracker = new BoxTracker(1200, true)
+  const box = { id: 'ocr-0', label: 'name', x: 0.1, y: 0.1, w: 0.2, h: 0.1 }
+  tracker.update(1200, [box])
+  expect(tracker.active(2450, 3200)).toHaveLength(1)
+  expect(tracker.oldestAge(2450)).toBe(1250)
+  tracker.update(2600, [])
+  expect(tracker.active(2600, 3200)).toHaveLength(0)
+})
+
 it('keeps spatial identity when OCR ordering changes and inference exceeds the hold time', () => {
   const tracker = new BoxTracker(1200, true)
   const left = { id: 'ocr-0', label: 'email', x: 0.1, y: 0.1, w: 0.2, h: 0.1 }

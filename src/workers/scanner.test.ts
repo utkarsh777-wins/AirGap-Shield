@@ -14,6 +14,10 @@ it('masks nearby form values at their own geometry and keeps OCR text in the wor
     text('id-value', 'R-42', 0.1, 0.36),
     text('address-label', 'Address:', 0.1, 0.5),
     text('empty-field', 'Phone:', 0.1, 0.56),
+    text('guardian-label', 'Guardian Name:', 0.1, 0.66),
+    text('guardian-value', 'Rowan Brook', 0.27, 0.66),
+    text('address-inline', 'Address: 84 Paper Lane', 0.1, 0.75, 0.38),
+    text('address-line', 'North Ward 123456', 0.1, 0.80, 0.28),
     text('unreadable', '', 0.8, 0.8),
     text('unrelated', 'North Campus', 0.65, 0.5),
   ]
@@ -25,9 +29,14 @@ it('masks nearby form values at their own geometry and keeps OCR text in the wor
     expect(result).toMatchObject({ type: 'SCAN_RESULT', regions: [
       { id: 'name-value', label: 'name' },
       { id: 'id-value', label: 'id-number' },
+      { id: 'guardian-value', label: 'name' },
+      { id: 'address-inline', label: 'address' },
+      { id: 'address-line', label: 'address' },
     ] })
     if (result?.type === 'SCAN_RESULT') {
       expect(result.observations).toHaveLength(input.length)
+      expect(result.diagnostics).toMatchObject({ detectedText: input.length, recognizedText: input.length - 1, sensitive: 5 })
+      expect(result.unreadable).toMatchObject([{ id: 'unreadable', label: 'unreadable' }])
       const [mask] = result.regions
       expect(mask.x).toBeLessThan(0.22)
       expect(mask.x + mask.w).toBeGreaterThan(0.32)
@@ -37,7 +46,7 @@ it('masks nearby form values at their own geometry and keeps OCR text in the wor
     expect(JSON.stringify(result)).not.toContain('Anika Shah')
     await scanner.handle({ type: 'UPDATE_POLICY', policy: { ...presets.work, whitelist: ['Anika Shah'] } })
     expect(await scanner.handle({ type: 'SCAN_FRAME', frame: { timestamp: 2 } }))
-      .toMatchObject({ regions: [{ id: 'id-value' }] })
+      .toMatchObject({ regions: [{ id: 'id-value' }, { id: 'guardian-value' }, { id: 'address-inline' }, { id: 'address-line' }] })
   } finally {
     scan.mockRestore()
   }

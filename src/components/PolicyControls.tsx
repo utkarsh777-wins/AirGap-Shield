@@ -15,7 +15,7 @@ export function downloadJson(filename: string, value: unknown) {
 
 const categories: [string, RiskKind[]][] = [
   ['OTPs', ['otp']], ['IP addresses', ['ipv4', 'ipv6']], ['API keys & secrets', ['api-key', 'jwt', 'env', 'entropy']],
-  ['IDs & cards', ['aadhaar', 'pan', 'upi', 'credit-card', 'dob', 'name', 'id-number', 'address']], ['Phone & call banners', ['phone', 'call-banner']],
+  ['IDs & cards', ['aadhaar', 'pan', 'upi', 'credit-card', 'dob', 'expiry-date', 'name', 'id-number', 'address']], ['Phone & call banners', ['phone', 'call-banner']],
   ['Faces', ['face']], ['NSFW / sensitive', ['nsfw-sensitive']], ['Email & Discord', ['email', 'discord', 'discord-token']],
 ]
 

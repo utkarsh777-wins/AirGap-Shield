@@ -88,3 +88,17 @@ Headless Chrome checked `/`, `/studio`, `/agent` and `/output` at 1440 px and 39
 
 Initial webcam fixture scans took about 2.8–2.9 seconds in headless Chrome. Hardware capture quality, the native picker, and OBS Window Capture timing remain physical acceptance checks.
 
+## XCrypt privacy reliability pass · 2026-12-01
+
+The Vite worker probe traced public-asset imports to the runtime loaders. The MediaPipe adapter now supplies the local ES-module factory directly, with a separate WASM URL. ONNX Runtime uses its bundled factory with a local binary override. This avoids the development transform on either public loader. Initialization and scan responses carry per-adapter status, so successful OCR detections still reach the preview after an independent face failure.
+
+The raw delayed ring has been replaced by a bounded queue of opaque-masked snapshots. A result approves only the raster identified by its capture timestamp, sample ID and policy/source revision. Broadcast Output and Copy Frame read the same gated program. Agent Guard image exports use their analyzed raster with opaque masks. The optional Gemini test sends the value-free token report shown in the inspector after explicit action.
+
+OCR geometry now pads line crops, deskews slanted text and stretches narrow contrast ranges. The worker associates additional identity-field aliases, separate values and address lines in the detected layout. Preview masks have latency-aware bounded retention. Source FPS counts video frames and the overlay exposes stage timings, mask age, and release counters. Model weights and licenses are unchanged.
+
+The production Edge benchmark repeated seven layouts five times per version against commit `3e7d713`. Printed-card category coverage improved from 2/6 to 6/6, digital from 0/3 to 3/3, and the small-font fixture stayed at 3/3. Low-light and tilted cards each reached 6/6. The WebGPU/CPU profile favored WebGPU for DBNet and WASM for CRNN. The implemented split reduced overall p50/p95 from 533/1,151 ms to 369/528 ms. Cold inference fell from 3,323 ms to 1,901 ms.
+
+TypeScript, 112 Vitest tests and the Vite production build passed. Edge verified opaque popup pixels, the hold on stale and failed scans, offline OCR and face masks, offline synthetic webcam and screen capture, image export and zero external inference requests. The isolated production preview and forced WASM checks also passed. Workbox precaches about 48.16 MiB. The sandbox blocked the default esbuild config loader and development dependency optimizer. Verification used the runner loader and a targeted Vite development worker probe.
+
+The gate addresses frame synchronization and lifecycle failures. Text and face false negatives remain possible. The cursive fixture is a handwriting proxy, and physical handwriting, camera permissions, native display selection, OBS timing and deployed Vercel behavior still need verification. See the [privacy reliability report](privacy-reliability-report.md) for the measurements and manual acceptance commands.
+
