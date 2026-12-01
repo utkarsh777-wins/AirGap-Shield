@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { BoxTracker, type Region } from '../core/boxTracker'
 import { coveredUntil, hasRequiredVision, matchesSample, validRegion, type FrameCoverage } from '../core/broadcastCoverage'
 import { FrameRing } from '../core/ringBuffer'
+import { CanvasPool } from '../core/canvasPool'
 import { WIDTH, HEIGHT } from '../core/frame'
 import type { AdapterStatus, Request, Response, ScanDiagnostics } from '../workers/protocol'
 import { initialTelemetry, type Settings, type Source } from '../store/session'
@@ -10,6 +11,7 @@ import { paintMask, paintPrivacyScreen } from './masks'
 const TRACK_HOLD = 1200
 const MAX_TRACK_HOLD = 4500
 const WORKER_TIMEOUT = 25_000
+const OUTPUT_SLOTS = 4
 
 interface ApprovedFrame {
   pixels: HTMLCanvasElement
@@ -91,8 +93,8 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     scanCanvas.width = source === 'screen' ? 1280 : 960
     scanCanvas.height = scanCanvas.width * HEIGHT / WIDTH
     const scanCtx = scanCanvas.getContext('2d', { alpha: false })!
-    const ring = new FrameRing<ApprovedFrame>(16, latest.current.delay)
-    const pool: HTMLCanvasElement[] = []
+    const ring = new FrameRing<ApprovedFrame>(OUTPUT_SLOTS, latest.current.delay)
+    const pool = new CanvasPool(ring.capacity, WIDTH, HEIGHT)
     const tracker = new BoxTracker(TRACK_HOLD, true)
     let worker: Worker | undefined
     let pending: FrameCoverage | undefined
@@ -104,7 +106,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     let latency = 0, lastScan = -Infinity, raf = 0, draws = 0, expiryTimer = 0, scans = 0
     let presented = 0, previousPresented = 0, statsPresented = 0, videoCallback = 0, lastSampledFrame = -1
     let skipped = 0, rejected = 0, released = 0, samplingMs = 0
-    let presentedAt = 0, lastMediaTime = -1, previewDirty = true
+    let presentedAt = 0, lastDecoded = -1, lastMediaTime = -1, previewDirty = true
     let previousSettings = latest.current
     let diagnostics: ScanDiagnostics | undefined
     let adapters: AdapterStatus[] = []
@@ -113,11 +115,26 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     let lastStats = started
 
     const onVideoFrame: VideoFrameRequestCallback = (now, metadata) => {
+      if (disposed) return
+      videoCallback = player.requestVideoFrameCallback(onVideoFrame)
+      if (metadata.presentedFrames <= presented) return
+      const advanced = metadata.presentedFrames - presented
       presented = metadata.presentedFrames
       presentedAt = now
-      videoCallback = player.requestVideoFrameCallback(onVideoFrame)
+      capturePresentedFrame(advanced)
     }
-    if (reportsVideoFrames) videoCallback = player.requestVideoFrameCallback(onVideoFrame)
+
+    function capturePresentedFrame(advanced: number) {
+      const current = latest.current
+      const shouldSample = observedRevision === revision.current && ready && !pending && !stopped
+        && player.readyState >= 2 && player.videoWidth > 0 && player.videoHeight > 0
+        && presented > 0 && performance.now() - lastScan >= current.interval && presented !== lastSampledFrame
+      skipped += Math.max(0, advanced - (shouldSample ? 1 : 0))
+      if (shouldSample) {
+        try { sample(current) }
+        catch { stopWorker('Could not scan this feed. Restart capture to retry.') }
+      }
+    }
 
     function reportVision(result: readonly AdapterStatus[], complete: boolean) {
       const detail = result.map(adapter => {
@@ -149,14 +166,18 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     }
 
     function approve(sample: FrameCoverage, regions: readonly Region[], expires: number) {
-      const pixels = pool.pop() ?? document.createElement('canvas')
-      if (pixels.width !== WIDTH) pixels.width = WIDTH
-      if (pixels.height !== HEIGHT) pixels.height = HEIGHT
-      const ctx = pixels.getContext('2d', { alpha: false })!
-      ctx.drawImage(scanCanvas, 0, 0, WIDTH, HEIGHT)
-      for (const region of regions) paintMask(ctx, scratch, region, 'solid', 0)
-      if (ring.size === ring.capacity) rejected++
-      ring.push(sample.timestamp, { pixels, revision: sample.revision, expires, close() { pool.push(pixels) } })
+      const pixels = pool.acquire()
+      // Keep the oldest scheduled release if inference outpaces the delay.
+      if (!pixels) { rejected++; return }
+      try {
+        const ctx = pixels.getContext('2d', { alpha: false })!
+        ctx.drawImage(scanCanvas, 0, 0, WIDTH, HEIGHT)
+        for (const region of regions) paintMask(ctx, scratch, region, 'solid', 0)
+        ring.push(sample.timestamp, { pixels, revision: sample.revision, expires, close() { pool.release(pixels) } })
+      } catch (error) {
+        pool.release(pixels)
+        throw error
+      }
     }
 
     function publish(frame: ApprovedFrame, now: number) {
@@ -181,6 +202,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         ready = true
         adapters = data.adapters
         reportVision(adapters, hasRequiredVision(latest.current.policy, adapters))
+        capturePresentedFrame(0)
         return
       }
       const sample = pending
@@ -190,7 +212,11 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       }
       pending = undefined
       setStats(previous => ({ ...previous, scanning: false }))
-      if (sample.revision !== revision.current) { rejected++; return }
+      if (sample.revision !== revision.current) {
+        rejected++
+        capturePresentedFrame(0)
+        return
+      }
 
       const now = performance.now()
       latency = now - sample.timestamp
@@ -251,6 +277,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
             pending = undefined
             lastScan = -Infinity
             rejected++
+            capturePresentedFrame(0)
           }
           return
         }
@@ -282,7 +309,9 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
             if (ready && !stopped) reportVision(adapters, hasRequiredVision(policy, adapters))
             if (!stopped) worker!.postMessage({ type: 'UPDATE_POLICY', policy } satisfies Request)
           }
-          if (!pending) lastScan = -Infinity
+          lastSampledFrame = -1
+          lastScan = -Infinity
+          capturePresentedFrame(0)
         }
         if (pending && now - pending.timestamp > WORKER_TIMEOUT) stopWorker('Scan timed out. Restart capture to retry.')
         if (!ready && now - started > WORKER_TIMEOUT) stopWorker('Vision startup timed out. Restart capture to retry.')
@@ -292,10 +321,18 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
           return
         }
 
-        if (!reportsVideoFrames && lastMediaTime !== player.currentTime) {
-          lastMediaTime = player.currentTime
-          presented++
-          presentedAt = now
+        if (!reportsVideoFrames) {
+          const quality = player.getVideoPlaybackQuality?.()
+          const decoded = quality && quality.totalVideoFrames - quality.droppedVideoFrames
+          // Some capture implementations expose the quality API without frame counters.
+          const newFrame = decoded && decoded > 0 ? decoded !== lastDecoded : player.currentTime !== lastMediaTime
+          if (newFrame) {
+            lastDecoded = decoded ?? -1
+            lastMediaTime = player.currentTime
+            presented++
+            presentedAt = now
+            capturePresentedFrame(1)
+          }
         }
         const advanced = Math.max(0, presented - previousPresented)
         const detectorExpired = now >= observationsExpire && observations.length > 0
@@ -320,11 +357,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
           previousSettings = current
         }
         if (!showing) { showing = true; setState('') }
-        const shouldSample = ready && !pending && !stopped && presented > 0
-          && now - lastScan >= current.interval && (presented !== lastSampledFrame || lastScan === -Infinity)
-        skipped += Math.max(0, advanced - (shouldSample ? 1 : 0))
         previousPresented = presented
-        if (shouldSample) sample(current)
         while (ring.consume(now, frame => publish(frame, now))) { /* Older analyzed samples may expire in the queue. */ }
 
         if (changed) reported = visible.current
@@ -346,6 +379,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         stopWorker('The renderer could not draw this feed. Restart capture to retry.')
       }
     }
+    if (reportsVideoFrames) videoCallback = player.requestVideoFrameCallback(onVideoFrame)
     raf = requestAnimationFrame(tick)
     return () => {
       disposed = true
@@ -353,7 +387,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       if (reportsVideoFrames) player.cancelVideoFrameCallback(videoCallback)
       worker?.terminate()
       block()
-      for (const pixels of pool) pixels.width = pixels.height = 0
+      pool.dispose()
       output.current = null
       program.width = scratch.width = scanCanvas.width = 0
       c.clearRect(0, 0, WIDTH, HEIGHT)
