@@ -7,12 +7,15 @@ const channel = process.env.XCRYPT_BROWSER || 'msedge'
 const runs = Number(process.env.XCRYPT_RUNS || 5)
 const profileOnly = process.argv.includes('--profile-only')
 const studioOnly = process.argv.includes('--studio-only')
+const routesOnly = process.argv.includes('--routes-only')
 const devWorker = process.argv.includes('--dev-worker')
 const baseline = process.argv.includes('--baseline')
 const forceWasm = process.argv.includes('--force-wasm')
+const fallbackVideo = process.argv.includes('--fallback-video')
 const ocrMatrix = process.argv.includes('--ocr-matrix')
+const screenWidth = Number(process.env.XCRYPT_SCREEN_WIDTH || 1920)
 const assets = process.env.XCRYPT_ASSETS || new URL('../dist/assets/', import.meta.url)
-const workerPath = devWorker ? '/src/workers/perception.worker.ts'
+const workerPath = devWorker ? '/src/workers/perception.worker.ts' : routesOnly ? null
   : '/assets/' + (await readdir(assets)).find(name => /^perception\.worker-.*\.js$/.test(name))
 const browser = await chromium.launch({ channel, headless: true })
 const faults = []
@@ -38,7 +41,7 @@ async function profile(page) {
     const response = await route.fetch()
     await route.fulfill({ response, body: "Object.defineProperty(navigator, 'gpu', { value: undefined });\n" + await response.text() })
   })
-  const measurements = await page.evaluate(async ({ runs, workerPath, ocrMatrix }) => {
+  const measurements = await page.evaluate(async ({ runs, workerPath, ocrMatrix, screenWidth }) => {
     const worker = new Worker(workerPath, { type: 'module' })
     const policy = { enabled: ['name', 'id-number', 'address', 'email', 'otp', 'api-key', 'env', 'face'] }
     const ask = (message, transfer = []) => new Promise((resolve, reject) => {
@@ -160,9 +163,9 @@ async function profile(page) {
       } })
       const raster = screen ? document.createElement('canvas') : canvas
       if (screen) {
-        raster.width = 1280
-        raster.height = 720
-        raster.getContext('2d', { alpha: false }).drawImage(canvas, 0, 0, 1280, 720)
+        raster.width = screenWidth
+        raster.height = screenWidth * 9 / 16
+        raster.getContext('2d', { alpha: false }).drawImage(canvas, 0, 0, raster.width, raster.height)
       }
       results[fixture] = []
       for (let run = 0; run < runs; run++) {
@@ -175,6 +178,7 @@ async function profile(page) {
           expected: marks.length,
           localized: marks.filter(mark => observations.some(region => region.label === 'text' && covers(mark, region))).length,
           classified: marks.filter(mark => regions.some(region => mark.kind === region.label && covers(mark, region))).length,
+          classifiedKinds: marks.filter(mark => regions.some(region => mark.kind === region.label && covers(mark, region))).map(m => m.kind),
           protected: marks.filter(mark => [...regions, ...unreadable].some(region => covers(mark, region))).length,
           fullBounds: screen ? marks.filter(m => [...regions, ...unreadable].some(r =>
             r.x <= m.left && r.y <= m.top && r.x + r.w >= m.right && r.y + r.h >= m.bottom)).length : undefined,
@@ -185,13 +189,14 @@ async function profile(page) {
     }
     worker.terminate()
     return { backends: ready.adapters, isolated: crossOriginIsolated, sharedMemory: typeof SharedArrayBuffer !== 'undefined', results }
-  }, { runs, workerPath, ocrMatrix })
+  }, { runs, workerPath, ocrMatrix, screenWidth })
   const pct = (values, quantile) => values[0] === undefined ? null
     : Math.round(values.sort((a, b) => a - b)[Math.ceil(values.length * quantile) - 1])
   const summary = Object.fromEntries(Object.entries(measurements.results).map(([fixture, scans]) => [fixture, {
     expected: scans[0].expected,
     localized: Math.min(...scans.map(scan => scan.localized)),
     classified: Math.min(...scans.map(scan => scan.classified)),
+    consistentKinds: [...new Set(scans[0].classifiedKinds.filter(kind => scans.every(scan => scan.classifiedKinds.includes(kind))))],
     protected: Math.min(...scans.map(scan => scan.protected)),
     fullBounds: scans[0].fullBounds === undefined ? undefined : Math.min(...scans.map(scan => scan.fullBounds)),
     maxMasks: Math.max(...scans.map(scan => scan.masks)),
@@ -203,13 +208,18 @@ async function profile(page) {
   }]))
   const all = Object.values(measurements.results).flat()
   console.log(JSON.stringify({
-    backends: measurements.backends, isolated: measurements.isolated, sharedMemory: measurements.sharedMemory,
+    backends: measurements.backends, isolated: measurements.isolated, sharedMemory: measurements.sharedMemory, screenWidth,
     coldInference: Math.round(all[0].endToEnd), samples: all.length, overallP50: pct(all.map(scan => scan.endToEnd), 0.5),
     overallP95: pct(all.map(scan => scan.endToEnd), 0.95), fixtures: summary,
   }, null, 2))
   if (!baseline) {
     assert.equal(summary.digital.classified, 3, 'All clear digital credentials must be detected on every run')
     assert.equal(summary.printed.classified, 6, 'All printed identity fields must be detected on every run')
+    if (ocrMatrix && !forceWasm) {
+      assert.equal(summary['steep-card'].classified, 6, 'Deskew must recover all fields on the steep-card fixture')
+      assert.ok(summary['editor-100'].fullBounds >= 4, 'At 100% editor zoom at least four complete fields must be covered')
+      assert.ok(summary['editor-100'].consistentKinds.includes('ipv4'), 'Small IPv4 punctuation must survive OCR')
+    }
     if (forceWasm) assert.equal(measurements.backends[0].backend, 'wasm')
   }
   assert.equal(summary.ordinary.maxMasks, 0, 'Ordinary screen text should stay clear')
@@ -226,11 +236,22 @@ async function verifyStudio() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   watch(context)
   try {
-    await context.addInitScript(() => {
+    await context.addInitScript(useFallback => {
       if (!navigator.mediaDevices) return
       // Only the test browser substitutes a worker. It exercises capture,
       // snapshot ownership, rendering and release with controlled timing.
-      const control = window.privacyTest = { scene: 'clean', scans: 0, behavior: 'slow' }
+      const control = window.privacyTest = { scene: 'clean', scans: 0, behavior: 'slow', startWorker: false, finishFirst: false, finishScan: false }
+      if (useFallback) {
+        Object.defineProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback', { value: undefined })
+        const playbackQuality = HTMLVideoElement.prototype.getVideoPlaybackQuality
+        HTMLVideoElement.prototype.getVideoPlaybackQuality = function () {
+          const quality = playbackQuality.call(this)
+          control.videoClock = { mediaTime: this.currentTime, totalFrames: quality.totalVideoFrames,
+            dropped: quality.droppedVideoFrames, decoded: this.webkitDecodedFrameCount, readyState: this.readyState }
+          control.fallbackPolls = (control.fallbackPolls ?? 0) + 1
+          return quality
+        }
+      }
       const capture = async () => {
         const scene = document.createElement('canvas')
         scene.width = 960
@@ -249,6 +270,9 @@ async function verifyStudio() {
           } else if (control.scene !== 'clean') {
             ctx.fillStyle = '#fa2222'
             ctx.fillRect(60, 60, 100, 75)
+            ctx.fillStyle = '#ffffff'
+            ctx.font = '13px monospace'
+            ctx.fillText('OTP: 364851', 65, 124)
           }
         }
         paint()
@@ -265,10 +289,17 @@ async function verifyStudio() {
         stopped = false
         terminate() { this.stopped = true }
         postMessage(message) {
-          const send = (data, delay) => setTimeout(() => { if (!this.stopped) this.onmessage?.({ data }) }, delay)
+          const send = (data, delay, permitted) => {
+            const deliver = () => {
+              if (this.stopped) return
+              if (!permitted()) { setTimeout(deliver, 15); return }
+              this.onmessage?.({ data })
+            }
+            setTimeout(deliver, delay)
+          }
           const adapter = { name: 'paddle', ok: true, backend: 'synthetic test' }
           if (message.type === 'INIT') {
-            send({ type: 'READY', adapters: [adapter], aiActive: true }, 1200)
+            send({ type: 'READY', adapters: [adapter], aiActive: true }, 1200, () => control.startWorker)
           } else if (message.type === 'SCAN_FRAME') {
             const { bitmap, timestamp, frameId, revision } = message.frame
             const canvas = document.createElement('canvas')
@@ -277,7 +308,7 @@ async function verifyStudio() {
             ctx.drawImage(bitmap, 70 * bitmap.width / 960, 70 * bitmap.height / 540, 1, 1, 0, 0, 1, 1)
             const marker = ctx.getImageData(0, 0, 1, 1).data[1] < 90
             bitmap.close()
-            control.scans++
+            const scanNumber = ++control.scans
             if (control.behavior === 'stall') return
             if (control.behavior === 'crash') {
               setTimeout(() => { if (!this.stopped) this.onerror?.(new Event('error')) }, 300)
@@ -288,11 +319,11 @@ async function verifyStudio() {
               type: 'SCAN_RESULT', timestamp, frameId, revision, regions, observations: regions,
               adapters: [adapter], unreadable: [], latency: 1350,
               diagnostics: { detectorMs: 450, recognitionMs: 900, riskMs: 0, faceMs: 0, detectedText: regions.length, recognizedText: regions.length, sensitive: regions.length },
-            }, 1350)
+            }, 1350, () => scanNumber === 1 ? control.finishFirst : control.finishScan)
           }
         }
       }
-    })
+    }, fallbackVideo)
     const page = await context.newPage()
     await page.goto(origin + '/studio')
     const popupPromise = page.waitForEvent('popup')
@@ -329,14 +360,25 @@ async function verifyStudio() {
     await assertPixel(page, '.viewport canvas', 100, 100, [250, 34, 34, 255], 4)
     await assertPixel(popup, stage, 100, 100, hold)
     await page.evaluate(() => { window.privacyTest.scene = 'clean' })
-    await page.waitForFunction(() => window.privacyTest.scans === 1)
+    await assertPixel(page, '.viewport canvas', 100, 100, [255, 255, 255, 255])
+    await page.evaluate(() => { window.privacyTest.startWorker = true })
+    await page.waitForFunction(() => window.privacyTest.scans === 1, undefined, { polling: 50 })
     await page.evaluate(() => { window.privacyTest.scene = 'transient' })
     await assertPixel(page, '.viewport canvas', 100, 100, [250, 34, 34, 255], 4)
     await assertPixel(popup, stage, 100, 100, hold)
     await page.evaluate(() => { window.privacyTest.scene = 'clean' })
-    await assertPixel(popup, stage, 100, 100, [255, 255, 255, 255])
-    const scans = await page.evaluate(() => window.privacyTest.scans)
-    await page.waitForFunction(scans => window.privacyTest.scans > scans, scans)
+    await assertPixel(page, '.viewport canvas', 100, 100, [255, 255, 255, 255])
+    await page.evaluate(() => { window.privacyTest.finishFirst = true })
+    try { await assertPixel(popup, stage, 100, 100, [255, 255, 255, 255]) }
+    catch (error) {
+      const fixture = await page.evaluate(() => window.privacyTest)
+      throw new Error(`Clean sample failed to project. ${JSON.stringify(fixture)}`, { cause: error })
+    }
+    try { await page.waitForFunction(() => window.privacyTest.scans === 2, undefined, { polling: 50, timeout: 5000 }) }
+    catch (error) {
+      const fixture = await page.evaluate(() => window.privacyTest)
+      throw new Error(`Fixture did not start the second scan. ${JSON.stringify(fixture)}`, { cause: error })
+    }
     const cleanScan = await page.evaluate(() => {
       window.privacyTest.scene = 'single-change'
       return window.privacyTest.scans
@@ -344,7 +386,7 @@ async function verifyStudio() {
     await assertPixel(page, '.viewport canvas', 181, 80, [250, 34, 34, 255], 4)
     await assertPixel(popup, stage, 181, 80, [255, 255, 255, 255])
     assert.equal(await page.evaluate(() => window.privacyTest.scans), cleanScan)
-    await page.evaluate(() => { window.privacyTest.scene = 'sensitive' })
+    await page.evaluate(() => { window.privacyTest.scene = 'sensitive'; window.privacyTest.finishScan = true })
     await assertPixel(popup, stage, 100, 100, solid)
     await page.getByRole('button', { name: 'Solid', exact: true }).click()
     await assertPixel(page, '.viewport canvas', 100, 100, solid)
@@ -394,14 +436,19 @@ async function verifyStudio() {
   } finally { await context.close() }
 }
 
-async function verifyAgent(context, page) {
+async function verifyRoutes(page) {
   for (const route of ['/', '/studio', '/agent', '/output']) {
     await page.goto(origin + route)
+    await page.locator('main').first().waitFor()
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, route + ' overflows at ' + width)
     }
   }
+}
+
+async function verifyAgent(context, page) {
+  await verifyRoutes(page)
   await page.goto(origin + '/agent')
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: {
     writeText: async text => { window.copiedText = text },
@@ -538,13 +585,14 @@ try {
       contentType: 'text/html', body: '<!doctype html><link rel="icon" href="/shield-192.png">',
     }))
     await page.goto(origin + url)
-    if (!profileOnly && !devWorker && !studioOnly) {
+    if (routesOnly) await verifyRoutes(page)
+    else if (!profileOnly && !devWorker && !studioOnly) {
       await verifyAgent(context, page)
       await verifyOfflineCapture(context, page)
     }
-    if (!studioOnly) await profile(page)
+    if (!studioOnly && !routesOnly) await profile(page)
   } finally { await context.close() }
-  if (!profileOnly && !devWorker) await verifyStudio()
+  if (!profileOnly && !devWorker && !routesOnly) await verifyStudio()
   assert.deepEqual(external, [], 'Unexpected external HTTP requests')
   assert.deepEqual(faults, [], 'Unexpected browser errors')
 } finally {

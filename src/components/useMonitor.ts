@@ -134,6 +134,23 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       }
     }
 
+    function pollVideoFrame(now: number) {
+      if (disposed || player.readyState < 2) return
+      const quality = player.getVideoPlaybackQuality?.()
+      const decoded = quality ? quality.totalVideoFrames - quality.droppedVideoFrames : -1
+      const mediaTime = player.currentTime
+      // Detached video can advance its media clock while its compositor count stays flat.
+      if (decoded === lastDecoded && mediaTime === lastMediaTime) return
+      lastDecoded = decoded
+      lastMediaTime = mediaTime
+      presented++
+      presentedAt = now
+      capturePresentedFrame(1)
+    }
+
+    // A popup can suspend Studio's animation callbacks while video keeps playing.
+    const onVideoClock = () => pollVideoFrame(performance.now())
+
     function reportVision(result: readonly AdapterStatus[], complete: boolean) {
       const detail = result.map(adapter => {
         const status = adapter.ok ? adapter.backend ?? 'ready' : adapter.error ?? 'inference unavailable'
@@ -347,19 +364,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
           return
         }
 
-        if (!reportsVideoFrames) {
-          const quality = player.getVideoPlaybackQuality?.()
-          const decoded = quality && quality.totalVideoFrames - quality.droppedVideoFrames
-          // Some capture implementations expose the quality API without frame counters.
-          const newFrame = decoded && decoded > 0 ? decoded !== lastDecoded : player.currentTime !== lastMediaTime
-          if (newFrame) {
-            lastDecoded = decoded ?? -1
-            lastMediaTime = player.currentTime
-            presented++
-            presentedAt = now
-            capturePresentedFrame(1)
-          }
-        }
+        if (!reportsVideoFrames) pollVideoFrame(now)
         const advanced = Math.max(0, presented - previousPresented)
         const detectorExpired = now >= observationsExpire && observations.length > 0
         if (detectorExpired) observations = []
@@ -409,11 +414,13 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       }
     }
     if (reportsVideoFrames) videoCallback = player.requestVideoFrameCallback(onVideoFrame)
+    else player.addEventListener('timeupdate', onVideoClock)
     raf = requestAnimationFrame(tick)
     return () => {
       disposed = true
       cancelAnimationFrame(raf)
       if (reportsVideoFrames) player.cancelVideoFrameCallback(videoCallback)
+      else player.removeEventListener('timeupdate', onVideoClock)
       worker?.terminate()
       block()
       pool.dispose()
