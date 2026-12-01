@@ -35,6 +35,11 @@ it('masks nearby form values at their own geometry and keeps OCR text in the wor
     ] })
     if (result?.type === 'SCAN_RESULT') {
       expect(result.observations).toHaveLength(input.length)
+      expect(result.observations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'name-value', stage: 'classified' }),
+        expect.objectContaining({ id: 'unreadable', stage: 'unreadable' }),
+        expect.objectContaining({ id: 'unrelated', stage: 'recognized' }),
+      ]))
       expect(result.diagnostics).toMatchObject({ detectedText: input.length, recognizedText: input.length - 1, sensitive: 5 })
       expect(result.unreadable).toMatchObject([{ id: 'unreadable', label: 'unreadable' }])
       const [mask] = result.regions
@@ -62,6 +67,25 @@ it.each(Object.keys(presets) as Preset[])('detects mock %s fields through the wo
     expect(result.regions[0]).not.toHaveProperty('text')
     expect(result.timestamp).toBe(42)
   }
+})
+
+it('covers both fragments of a screen credential with one character beyond the detector split', async () => {
+  const text = (id: string, text: string, x: number, y: number, w: number): Observation =>
+    ({ type: 'text', id, text, x, y, w, h: 0.03, confidence: 0.9 })
+  const scan = vi.spyOn(MockPerceptionAdapter.prototype, 'scan').mockResolvedValue([
+    text('prefix', '198.51.100.2', 0.10, 0.25, 0.18), text('last-digit', '7', 0.285, 0.25, 0.012),
+    text('next-row', '42', 0.305, 0.30, 0.03),
+  ])
+  try {
+    const worker = new Scanner()
+    await worker.handle({ type: 'INIT', adapter: 'mock', policy: { enabled: ['ipv4'] } })
+    const frame = { timestamp: 2, source: 'screen' as const }
+    expect(await worker.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: [
+      { id: 'prefix', label: 'ipv4' }, { id: 'last-digit', label: 'ipv4' },
+    ] })
+    await worker.handle({ type: 'UPDATE_POLICY', policy: { enabled: ['ipv4'], whitelist: ['198.51.100.2'] } })
+    expect(await worker.handle({ type: 'SCAN_FRAME', frame })).toMatchObject({ regions: [] })
+  } finally { scan.mockRestore() }
 })
 it('detects sudden OTP and applies the next policy change', async () => {
   const scanner = new Scanner()

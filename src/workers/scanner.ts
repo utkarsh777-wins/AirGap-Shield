@@ -2,7 +2,7 @@ import type { Observation, PerceptionAdapter } from '../adapters/PerceptionAdapt
 import { detect, formFieldKind, looksLikeAddressLine, startsWithFormField } from '../core/riskEngine'
 import { presets, type Policy } from '../core/policy'
 import type { Region } from '../core/boxTracker'
-import type { AdapterName, AdapterStatus, Request, Response, ScanDiagnostics } from './protocol'
+import type { AdapterName, AdapterStatus, Request, Response, ScanDiagnostics, VisionRegion } from './protocol'
 
 type AdapterClass = new () => PerceptionAdapter
 // Heavy vision libraries are loaded only when an adapter is requested. This
@@ -67,6 +67,36 @@ function includeAddressLines(anchor: Observation, boxes: Observation[], fields: 
   }
 }
 
+const splitTokens = new Set(['ipv4', 'ipv6', 'email', 'api-key', 'jwt', 'discord-token', 'env'])
+
+function includeSplitTokens(boxes: Observation[], fields: Map<string, string>, policy: Policy, aspect: number) {
+  // DBNet can split tokens at dots, hyphens and equal signs. Only consult a
+  // tight, same-baseline run, and require the normal risk rule to accept it.
+  const ordered = boxes.filter(box => box.text.trim()).sort((a, b) => a.x - b.x)
+  for (const [start, first] of ordered.entries()) {
+    let joined = first.text.trim(), last = first
+    const parts = [{ box: first, begin: 0, end: joined.length }]
+    for (let index = start + 1; index < ordered.length && parts.length < 4; index++) {
+      const next = ordered[index]
+      const h = Math.min(last.h, next.h)
+      const gap = next.x - last.x - last.w
+      if (gap > last.h / aspect * 0.8) break
+      if (!h || Math.abs(next.y + next.h / 2 - last.y - last.h / 2) > h * 0.28
+        || gap < -h / aspect * 0.7 || gap > h / aspect * 0.8) continue
+      const begin = joined.length
+      joined += next.text.trim()
+      parts.push({ box: next, begin, end: joined.length })
+      last = next
+      for (const finding of detect(joined, policy)) {
+        if (!splitTokens.has(finding.kind) || finding.end <= begin || (finding.start >= begin && finding.kind !== 'env')) continue
+        for (const part of parts) {
+          if (finding.start < part.end && finding.end > part.begin && !fields.has(part.box.id)) fields.set(part.box.id, finding.kind)
+        }
+      }
+    }
+  }
+}
+
 export class Scanner {
   private adapters: { name: AdapterName; adapter: PerceptionAdapter }[] = []
   private statuses: AdapterStatus[] = []
@@ -106,7 +136,7 @@ export class Scanner {
       }
       const start = performance.now()
       const regions: Region[] = []
-      const observations: Region[] = []
+      const observations: VisionRegion[] = []
       const unreadable: Region[] = []
       const adapters: AdapterStatus[] = []
       const diagnostics: ScanDiagnostics = {
@@ -129,7 +159,8 @@ export class Scanner {
         const threshold = this.policy.confidenceThreshold ?? 0
         const eligible = result.value.filter(box => (box.confidence ?? 1) >= threshold)
         const bitmap = request.frame.bitmap
-        const textBoxes = alignTextRows(eligible.filter(box => box.type === 'text'), bitmap ? bitmap.width / bitmap.height : 16 / 9)
+        const aspect = bitmap ? bitmap.width / bitmap.height : 16 / 9
+        const textBoxes = alignTextRows(eligible.filter(box => box.type === 'text'), aspect)
         const inline = new Map(textBoxes.map(box => [box.id, detect(box.text, this.policy)]))
         const fields = new Map<string, string>()
         for (const box of textBoxes) {
@@ -148,9 +179,7 @@ export class Scanner {
             }
           }
         }
-        for (const { type, confidence = 1, id, x, y, w, h } of result.value) {
-          observations.push({ id, x, y, w, h, label: type, confidence, source: type === 'text' ? 'OCR' : 'Vision' })
-        }
+        if (request.frame.source === 'screen') includeSplitTokens(textBoxes, fields, this.policy, aspect)
         for (const { text, type, confidence = 1, id, x, y, w, h } of result.value) {
           if (type === 'text') {
             diagnostics.detectedText++
@@ -161,11 +190,14 @@ export class Scanner {
           const label = unclassified ? 'unreadable' : confidence < threshold ? undefined
             : type === 'text' ? fields.get(id) ?? inline.get(id)?.[0]?.kind
               : this.policy.enabled.includes(type) ? type : undefined
+          observations.push({ id, x, y, w, h, label: type, confidence, source: type === 'text' ? 'OCR' : 'Vision',
+            stage: unclassified ? 'unreadable' : label ? 'classified' : type === 'text' ? 'recognized' : undefined })
           if (!label) continue
           // DBNet boxes can clip ascenders/descenders. Protect the surrounding
           // pixels as well, while the overlay still exposes the raw geometry.
           const padY = h * (type === 'text' ? 0.28 : 0.05)
-          const padX = padY * (bitmap ? bitmap.height / bitmap.width : 9 / 16)
+          const aspectScale = bitmap ? bitmap.height / bitmap.width : 9 / 16
+          const padX = type === 'text' ? Math.max(3 / (bitmap?.width ?? 960), h * 0.48 * aspectScale) : padY * aspectScale
           const left = Math.max(0, x - padX), top = Math.max(0, y - padY)
           const masks = unclassified ? unreadable : regions
           masks.push({ id, x: left, y: top, w: Math.min(1, x + w + padX) - left,

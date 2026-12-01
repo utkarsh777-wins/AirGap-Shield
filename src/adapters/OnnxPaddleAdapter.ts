@@ -5,6 +5,7 @@ const DET_URL = '/models/paddle/det.onnx'
 const REC_URL = '/models/paddle/rec.onnx'
 const KEYS_URL = '/models/paddle/keys.txt'
 const DET_SIZE = 960
+const SCREEN_DET_SIZE = 1280
 const REC_HEIGHT = 32
 const MAX_REC_WIDTH = 960
 const BOX_THRESHOLD = 0.28
@@ -14,6 +15,26 @@ const MAX_BOXES = 48
 interface Box {
   x: number; y: number; w: number; h: number; score: number
   crop: { centerX: number; centerY: number; width: number; height: number; angle: number }
+}
+
+function darkScreen(pixels: Uint8ClampedArray, width: number, height: number) {
+  let dark = 0, count = 0
+  for (let y = Math.floor(height * 0.21); y < height * 0.79; y += 3) {
+    for (let x = Math.floor(width * 0.18); x < width * 0.82; x += 3) {
+      const i = (y * width + x) * 4
+      if (pixels[i] * 54 + pixels[i + 1] * 183 + pixels[i + 2] * 19 < 110 * 256) dark++
+      count++
+    }
+  }
+  return dark > count * 0.75
+}
+
+function invertRgb(pixels: Uint8ClampedArray) {
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = 255 - pixels[i]
+    pixels[i + 1] = 255 - pixels[i + 1]
+    pixels[i + 2] = 255 - pixels[i + 2]
+  }
 }
 
 async function canUseWebGpu() {
@@ -72,9 +93,8 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     if (!bitmap) return []
 
     const started = performance.now()
-    const scale = scaleFor(bitmap.width, bitmap.height, DET_SIZE)
-    const map = await this.detect(bitmap, scale)
-    const boxes = connectedTextBoxes(map, scale, bitmap.width, bitmap.height)
+    const scale = scaleFor(bitmap.width, bitmap.height, frame.source === 'screen' ? SCREEN_DET_SIZE : DET_SIZE)
+    const { boxes, inverted } = await this.detect(bitmap, scale, frame.source)
     const detectionDone = performance.now()
     if (timings) timings.detectorMs = detectionDone - started
     if (!boxes.length) return []
@@ -82,7 +102,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const observations: Observation[] = []
     for (const [index, box] of boxes.entries()) {
       // Keep the detector geometry even when the recognition budget runs out.
-      const text = index < MAX_BOXES ? await this.recognize(bitmap, box) : ''
+      const text = index < MAX_BOXES ? await this.recognize(bitmap, box, inverted) : ''
       observations.push({
         id: 'ocr-' + index,
         text,
@@ -102,7 +122,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     return observations
   }
 
-  private async detect(bitmap: ImageBitmap, scale: Scale): Promise<Float32Array> {
+  private async detect(bitmap: ImageBitmap, scale: Scale, source: ScanFrame['source']) {
     const session = this.detector!
     const canvas = this.detectorCanvas ??= new OffscreenCanvas(scale.dw, scale.dh)
     if (canvas.width !== scale.dw) canvas.width = scale.dw
@@ -110,6 +130,8 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const c = canvas.getContext('2d', { willReadFrequently: true })!
     c.drawImage(bitmap, 0, 0, scale.dw, scale.dh)
     const pixels = c.getImageData(0, 0, scale.dw, scale.dh).data
+    const inverted = source === 'screen' && darkScreen(pixels, scale.dw, scale.dh)
+    if (inverted) invertRgb(pixels)
     const size = scale.dw * scale.dh
     if (this.detectionInput?.length !== 3 * size) this.detectionInput = new Float32Array(3 * size)
     const input = this.detectionInput
@@ -123,25 +145,29 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const tensor = new ort.Tensor('float32', input, [1, 3, scale.dh, scale.dw])
     try {
       const result = await session.run({ [session.inputNames[0]]: tensor })
-      try { return new Float32Array(result[session.outputNames[0]].data as Float32Array) }
+      try {
+        const map = result[session.outputNames[0]].data as Float32Array
+        return { boxes: connectedTextBoxes(map, scale, bitmap.width, bitmap.height, source), inverted }
+      }
       finally { for (const value of Object.values(result)) value.dispose() }
     } finally { tensor.dispose() }
   }
 
-  private async recognize(bitmap: ImageBitmap, box: Box): Promise<string> {
+  private async recognize(bitmap: ImageBitmap, box: Box, inverted: boolean): Promise<string> {
     const session = this.recognizer!
     const { crop } = box
     const width = Math.max(8, Math.min(MAX_REC_WIDTH, Math.round(crop.width * REC_HEIGHT / crop.height)))
     const canvas = this.recognitionCanvas ??= new OffscreenCanvas(MAX_REC_WIDTH, REC_HEIGHT)
     const c = canvas.getContext('2d', { willReadFrequently: true })!
     c.resetTransform()
-    c.fillStyle = '#fff'
+    c.fillStyle = inverted ? '#000' : '#fff'
     c.fillRect(0, 0, width, REC_HEIGHT)
     c.setTransform(width / crop.width, 0, 0, REC_HEIGHT / crop.height, width / 2, REC_HEIGHT / 2)
     c.rotate(-crop.angle)
     c.translate(-crop.centerX, -crop.centerY)
     c.drawImage(bitmap, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h)
     const pixels = c.getImageData(0, 0, width, REC_HEIGHT).data
+    if (inverted) invertRgb(pixels)
     const size = width * REC_HEIGHT
     const buffer = this.recognitionInput ??= new Float32Array(3 * MAX_REC_WIDTH * REC_HEIGHT)
     const input = buffer.subarray(0, 3 * size)
@@ -222,7 +248,7 @@ async function fetchText(url: string) {
  * thresholded map is a compact approximation of OpenCV contours and is enough
  * for screenshots without pulling a full computer-vision bundle.
  */
-function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH: number): Box[] {
+function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH: number, source: ScanFrame['source']): Box[] {
   const w = scale.dw, h = scale.dh
   const mask = new Uint8Array(w * h)
   for (let i = 0; i < mask.length; i++) if (map[i] >= BOX_THRESHOLD) mask[i] = 1
@@ -266,7 +292,9 @@ function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH:
     const varianceY = (squaredY / count - meanY * meanY) / scale.ratioHeight ** 2
     const covariance = (cross / count - meanX * meanY) / (scale.ratioWidth * scale.ratioHeight)
     const slope = Math.atan2(2 * covariance, varianceX - varianceY) / 2
-    const angle = bw > bh * 1.5 && Math.abs(slope) >= 0.035 && Math.abs(slope) < 0.5 ? slope : 0
+    const longestTilt = source === 'webcam' ? 0.68 : 0.5
+    const elongated = source === 'webcam' && Math.hypot(varianceX - varianceY, 2 * covariance) > (varianceX + varianceY) * 0.6
+    const angle = (bw > bh * 1.5 || elongated && bw >= bh) && Math.abs(slope) >= 0.035 && Math.abs(slope) < longestTilt ? slope : 0
     const cos = Math.cos(angle), sin = Math.sin(angle)
     let left = minX / scale.ratioWidth, right = maxX / scale.ratioWidth
     let top = minY / scale.ratioHeight, bottom = maxY / scale.ratioHeight

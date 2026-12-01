@@ -4,7 +4,7 @@ import { coveredUntil, hasRequiredVision, matchesSample, validRegion, type Frame
 import { FrameRing } from '../core/ringBuffer'
 import { CanvasPool } from '../core/canvasPool'
 import { WIDTH, HEIGHT } from '../core/frame'
-import type { AdapterStatus, Request, Response, ScanDiagnostics } from '../workers/protocol'
+import type { AdapterStatus, Request, Response, ScanDiagnostics, VisionRegion } from '../workers/protocol'
 import { initialTelemetry, type Settings, type Source } from '../store/session'
 import { paintMask, paintPrivacyScreen } from './masks'
 
@@ -90,8 +90,6 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     // Keep this raster untouched until the worker returns. Only a copy of
     // these exact pixels, with opaque masks applied, can enter the output ring.
     const scanCanvas = document.createElement('canvas')
-    scanCanvas.width = source === 'screen' ? 1280 : 960
-    scanCanvas.height = scanCanvas.width * HEIGHT / WIDTH
     const scanCtx = scanCanvas.getContext('2d', { alpha: false })!
     const ring = new FrameRing<ApprovedFrame>(OUTPUT_SLOTS, latest.current.delay)
     const pool = new CanvasPool(ring.capacity, WIDTH, HEIGHT)
@@ -101,7 +99,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     let ready = false, stopped = false, showing = false, disposed = false
     let observedRevision = revision.current
     let policy = latest.current.policy
-    let observations: Region[] = [], reported: Region[] = []
+    let observations: VisionRegion[] = [], reported: Region[] = []
     let observationsExpire = 0, frameId = 0, maskHold = TRACK_HOLD
     let latency = 0, lastScan = -Infinity, raf = 0, draws = 0, expiryTimer = 0, releaseTimer = 0, scans = 0
     let presented = 0, previousPresented = 0, statsPresented = 0, videoCallback = 0, lastSampledFrame = -1
@@ -249,9 +247,9 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       reportVision(health, hasRequiredVision(current.policy, data.adapters))
       // Preview keeps good detections even when a different adapter failed or
       // the analyzed raster has aged out of the broadcast release window.
-      tracker.update(now, data.regions.filter(validRegion), maskHold)
-      observations = data.observations.filter(validRegion)
-      observationsExpire = now + maskHold
+      if (latency < maskHold) tracker.update(sample.timestamp, data.regions.filter(validRegion), maskHold)
+      observations = latency < maskHold ? data.observations.filter(validRegion) : []
+      observationsExpire = sample.timestamp + maskHold
       const next = [...tracker.active(now, maskHold), ...current.zones]
       visible.current = reported = next
       previewDirty = true
@@ -285,6 +283,14 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
 
     function sample(current: Settings) {
       const stamp = { timestamp: performance.now(), frameId: ++frameId, revision: revision.current }
+      // Account for the shared window being resized during capture. Keep one
+      // reusable snapshot and cap it independently of the output resolution.
+      const nativeWidth = Math.max(player.videoWidth, player.videoHeight * WIDTH / HEIGHT)
+      const width = source === 'screen' ? Math.min(1920, Math.max(1280, Math.round(nativeWidth / 16) * 16)) : WIDTH
+      if (scanCanvas.width !== width) {
+        scanCanvas.width = width
+        scanCanvas.height = width * HEIGHT / WIDTH
+      }
       drawVideo(scanCtx, player)
       lastSampledFrame = presented
       samplingMs = Math.max(0, stamp.timestamp - presentedAt)
@@ -304,7 +310,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         }
         try {
           worker!.postMessage({ type: 'SCAN_FRAME', frame: {
-            ...stamp, bitmap, includeFaceObservations: current.overlay,
+            ...stamp, bitmap, source: source === 'idle' ? undefined : source, includeFaceObservations: current.overlay,
           } } satisfies Request, [bitmap])
         } catch (error) {
           bitmap.close()
@@ -368,9 +374,14 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
             if (!current.revealed.has(region.id)) paintMask(c, scratch, region, current.style, current.intensity, true)
           }
           if (current.overlay) {
-            c.strokeStyle = '#d4a359'
+            c.save()
             c.lineWidth = 1
-            for (const box of observations) c.strokeRect(box.x * WIDTH, box.y * HEIGHT, box.w * WIDTH, box.h * HEIGHT)
+            for (const box of observations) {
+              c.strokeStyle = box.stage === 'classified' ? '#f87171' : box.stage === 'unreadable' ? '#a3aab8' : '#d4a359'
+              c.setLineDash(box.stage === 'unreadable' ? [4, 3] : [])
+              c.strokeRect(box.x * WIDTH, box.y * HEIGHT, box.w * WIDTH, box.h * HEIGHT)
+            }
+            c.restore()
           }
           draws++
           previewDirty = false

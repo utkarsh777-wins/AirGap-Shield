@@ -4,6 +4,7 @@ import type { Region } from '../core/boxTracker'
 
 export type AdapterName = 'mock' | 'paddle' | 'face'
 export interface AdapterStatus { name: AdapterName; ok: boolean; error?: string; backend?: string }
+export interface VisionRegion extends Region { stage?: 'recognized' | 'unreadable' | 'classified' }
 export interface ScanDiagnostics extends OcrTimings {
   faceMs: number
   riskMs: number
@@ -22,7 +23,7 @@ export interface ScanResult {
   frameId?: number
   revision?: number
   regions: Region[]
-  observations: Region[]
+  observations: VisionRegion[]
   unreadable: Region[]
   adapters: AdapterStatus[]
   latency: number

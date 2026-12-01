@@ -4,6 +4,7 @@ import type { Rect } from '../core/boxTracker'
 export interface DemoState { preset: Preset; popup: boolean }
 export interface ScanFrame {
   timestamp: number
+  source?: 'webcam' | 'screen'
   frameId?: number
   revision?: number
   demo?: DemoState
