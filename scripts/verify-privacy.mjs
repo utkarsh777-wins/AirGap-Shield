@@ -10,6 +10,7 @@ const studioOnly = process.argv.includes('--studio-only')
 const devWorker = process.argv.includes('--dev-worker')
 const baseline = process.argv.includes('--baseline')
 const forceWasm = process.argv.includes('--force-wasm')
+const ocrMatrix = process.argv.includes('--ocr-matrix')
 const assets = process.env.XCRYPT_ASSETS || new URL('../dist/assets/', import.meta.url)
 const workerPath = devWorker ? '/src/workers/perception.worker.ts'
   : '/assets/' + (await readdir(assets)).find(name => /^perception\.worker-.*\.js$/.test(name))
@@ -37,7 +38,7 @@ async function profile(page) {
     const response = await route.fetch()
     await route.fulfill({ response, body: "Object.defineProperty(navigator, 'gpu', { value: undefined });\n" + await response.text() })
   })
-  const measurements = await page.evaluate(async ({ runs, workerPath }) => {
+  const measurements = await page.evaluate(async ({ runs, workerPath, ocrMatrix }) => {
     const worker = new Worker(workerPath, { type: 'module' })
     const policy = { enabled: ['name', 'id-number', 'address', 'email', 'otp', 'api-key', 'env', 'face'] }
     const ask = (message, transfer = []) => new Promise((resolve, reject) => {
@@ -61,11 +62,12 @@ async function profile(page) {
       ctx.fillStyle = '#e1e4e8'
       ctx.fillRect(0, 0, 960, 540)
       ctx.translate(480, 270)
-      ctx.rotate(fixture === 'tilted' ? 0.13 : 0)
+      ctx.rotate(fixture === 'tilted' ? 0.13 : fixture === 'steep-card' ? -0.54 : 0)
+      if (fixture === 'dim-card') ctx.transform(0.85, -0.12, 0.16, 0.78, 0, 0)
       ctx.translate(-480, -270)
-      ctx.fillStyle = fixture === 'low-light' ? '#686968' : '#fffdf7'
+      ctx.fillStyle = fixture === 'dim-card' ? '#454749' : fixture === 'low-light' ? '#686968' : '#fffdf7'
       ctx.fillRect(85, 40, 790, 460)
-      ctx.fillStyle = fixture === 'low-light' ? '#555956' : '#16181b'
+      ctx.fillStyle = fixture === 'dim-card' ? '#393d40' : fixture === 'low-light' ? '#555956' : '#16181b'
       function line(text, x, y, { kind, font = '30px Arial', slope = 0 } = {}) {
         ctx.save()
         ctx.translate(x, y)
@@ -78,7 +80,29 @@ async function profile(page) {
         }
         ctx.restore()
       }
-      if (fixture === 'digital' || fixture === 'small') {
+      if (fixture.startsWith('editor-')) {
+        canvas.width = 1920
+        canvas.height = 1080
+        ctx.fillStyle = '#141922'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.fillStyle = '#e2e8f0'
+        ctx.textBaseline = 'alphabetic'
+        const font = `${16 * Number(fixture.split('-')[1]) / 100}px monospace`
+        const fields = [
+          ['198.51.100.27', 'ipv4'], ['2001:db8:48::ff01', 'ipv6'],
+          ['sk-fakeA1b2C3d4E5f6', 'api-key'], ['DB_PASSWORD="fictional-dashes_74"', 'env'],
+          ['qa-bot@example.test', 'email'], ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxYSJ9.c2lnbmF0dXJl', 'jwt'],
+          ['OTP: 364851', 'otp'],
+        ]
+        for (const [i, [value, kind]] of fields.entries()) {
+          ctx.font = font
+          const x = 127, y = 164 + i * 47
+          ctx.fillText(value, x, y)
+          const { actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: descent, width } = ctx.measureText(value)
+          marks.push({ kind, x: (x + width / 2) / 1920, y: (y - ascent / 2) / 1080,
+            left: x / 1920, right: (x + width) / 1920, top: (y - ascent) / 1080, bottom: (y + descent) / 1080 })
+        }
+      } else if (fixture === 'digital' || fixture === 'small') {
         const font = fixture === 'small' ? '16px Arial' : '32px Arial'
         line('qa-bot@example.test', 170, 168, { kind: 'email', font })
         line('OTP: 364851', 170, 220, { kind: 'otp', font })
@@ -107,6 +131,15 @@ async function profile(page) {
         line('North Ward, Unit 9', 360, 362, { kind: 'address' })
         line('Example City 123456', 360, 405, { kind: 'address' })
         for (let bar = 0; bar < 45; bar++) if (bar % 3) ctx.fillRect(139 + bar * 3, 420, 2, 41)
+        if (fixture === 'dim-card') {
+          const reflection = ctx.createLinearGradient(400, 0, 590, 200)
+          reflection.addColorStop(0, '#ffffff00')
+          reflection.addColorStop(0.48, '#ffffff12')
+          reflection.addColorStop(0.56, '#ffffff24')
+          reflection.addColorStop(1, '#ffffff00')
+          ctx.fillStyle = reflection
+          ctx.fillRect(85, 40, 790, 460)
+        }
       }
       return { canvas, marks }
     }
@@ -117,13 +150,25 @@ async function profile(page) {
 
     const results = {}
     let frameId = 0
-    for (const fixture of ['digital', 'printed', 'handwriting-style', 'small', 'tilted', 'low-light', 'ordinary']) {
+    const fixtures = ['digital', 'printed', 'handwriting-style', 'small', 'tilted', 'low-light', 'ordinary']
+    if (ocrMatrix) fixtures.push('dim-card', 'steep-card', 'editor-100', 'editor-125', 'editor-150', 'editor-200')
+    for (const fixture of fixtures) {
       const { canvas, marks } = render(fixture)
+      const screen = fixture.startsWith('editor-')
+      if (fixture === 'editor-100') worker.postMessage({ type: 'UPDATE_POLICY', policy: {
+        enabled: [...policy.enabled, 'ipv4', 'ipv6', 'jwt'], whitelist: ['localhost', '127.0.0.1'],
+      } })
+      const raster = screen ? document.createElement('canvas') : canvas
+      if (screen) {
+        raster.width = 1280
+        raster.height = 720
+        raster.getContext('2d', { alpha: false }).drawImage(canvas, 0, 0, 1280, 720)
+      }
       results[fixture] = []
       for (let run = 0; run < runs; run++) {
         const timestamp = performance.now()
-        const bitmap = await createImageBitmap(canvas)
-        const result = await ask({ type: 'SCAN_FRAME', frame: { timestamp, bitmap, frameId: ++frameId, revision: 0 } }, [bitmap])
+        const bitmap = await createImageBitmap(raster)
+        const result = await ask({ type: 'SCAN_FRAME', frame: { timestamp, bitmap, frameId: ++frameId, revision: 0, source: screen ? 'screen' : 'webcam' } }, [bitmap])
         if (result.type !== 'SCAN_RESULT' || result.adapters?.some(adapter => !adapter.ok)) throw new Error('Worker analysis failed on ' + fixture)
         const { diagnostics = {}, regions, observations, unreadable = [] } = result
         results[fixture].push({
@@ -131,6 +176,8 @@ async function profile(page) {
           localized: marks.filter(mark => observations.some(region => region.label === 'text' && covers(mark, region))).length,
           classified: marks.filter(mark => regions.some(region => mark.kind === region.label && covers(mark, region))).length,
           protected: marks.filter(mark => [...regions, ...unreadable].some(region => covers(mark, region))).length,
+          fullBounds: screen ? marks.filter(m => [...regions, ...unreadable].some(r =>
+            r.x <= m.left && r.y <= m.top && r.x + r.w >= m.right && r.y + r.h >= m.bottom)).length : undefined,
           masks: regions.length, unreadable: unreadable.length, endToEnd: performance.now() - timestamp,
           ...diagnostics,
         })
@@ -138,7 +185,7 @@ async function profile(page) {
     }
     worker.terminate()
     return { backends: ready.adapters, isolated: crossOriginIsolated, sharedMemory: typeof SharedArrayBuffer !== 'undefined', results }
-  }, { runs, workerPath })
+  }, { runs, workerPath, ocrMatrix })
   const pct = (values, quantile) => values[0] === undefined ? null
     : Math.round(values.sort((a, b) => a - b)[Math.ceil(values.length * quantile) - 1])
   const summary = Object.fromEntries(Object.entries(measurements.results).map(([fixture, scans]) => [fixture, {
@@ -146,6 +193,7 @@ async function profile(page) {
     localized: Math.min(...scans.map(scan => scan.localized)),
     classified: Math.min(...scans.map(scan => scan.classified)),
     protected: Math.min(...scans.map(scan => scan.protected)),
+    fullBounds: scans[0].fullBounds === undefined ? undefined : Math.min(...scans.map(scan => scan.fullBounds)),
     maxMasks: Math.max(...scans.map(scan => scan.masks)),
     endToEndP50: pct(scans.map(scan => scan.endToEnd), 0.5),
     endToEndP95: pct(scans.map(scan => scan.endToEnd), 0.95),
