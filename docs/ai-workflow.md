@@ -102,3 +102,9 @@ TypeScript, 112 Vitest tests and the Vite production build passed. Edge verified
 
 The gate addresses frame synchronization and lifecycle failures. Text and face false negatives remain possible. The cursive fixture is a handwriting proxy, and physical handwriting, camera permissions, native display selection, OBS timing and deployed Vercel behavior still need verification. See the [privacy reliability report](privacy-reliability-report.md) for the measurements and manual acceptance commands.
 
+## Broadcast performance and OCR hardening · 2026-12-01
+
+Phase 2 began after checkpoint `361966d` was confirmed on `origin/main`. The performance branch separated the benchmark harness, capture and canvas-pool changes, timed fail-closed release and OCR changes. The timed release queue only receives opaque-masked rasters that match the analysis request. Preview scheduling remains independent. Chrome's projection test inspects every projected frame during deterministic transient text and single-character changes between scans. The four-slot pool remained fixed over 20,000 simulated inference cycles.
+
+The small-font fixture reproduced the 100%-zoom screen capture miss with detector boxes present. A higher-resolution screen snapshot, 1280-pixel DBNet cap and dark-screen polarity adjustment improved full-field coverage. Expanded line deskew improved the steep-card fixture. An aggressive dim-card contrast adjustment reduced recall and was discarded. Overlay stages expose geometry and counts without decoding text outside the worker. See the [broadcast performance report](broadcast-performance-report.md) for before-and-after timings, synthetic coverage and exact manual acceptance steps.
+

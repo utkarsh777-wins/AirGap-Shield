@@ -5,6 +5,7 @@ const origin = new URL(process.env.XCRYPT_ORIGIN || 'http://127.0.0.1:4173').ori
 const channel = process.env.XCRYPT_BROWSER || 'chrome'
 const duration = Number(process.env.XCRYPT_DURATION || 6000)
 const repeats = Number(process.env.XCRYPT_RUNS || 3)
+const attachedOnly = process.argv.includes('--moving-output-only')
 const cases = [
   ['webcam', 30, false, false], ['webcam', 30, true, false],
   ['screen', 30, false, false], ['screen', 30, true, false],
@@ -15,7 +16,7 @@ function instrument({ source, fps, stationary }) {
   const metrics = window.pipelineMetrics = {
     source: 0, callbacks: 0, presented: 0, preview: 0, samples: 0, program: 0, transfers: 0,
     shieldPaints: 0, shieldMs: 0, shieldSince: performance.now(), surfaces: 0, longTasks: 0, longTaskMs: 0,
-    sampleAges: [], projectMs: [], captureToOutput: [],
+    sampleAges: [], projectMs: [], captureToOutput: [], heldTicks: 0, outputTicks: 0,
   }
   new PerformanceObserver(list => {
     for (const entry of list.getEntries()) { metrics.longTasks++; metrics.longTaskMs += entry.duration }
@@ -91,12 +92,28 @@ function instrument({ source, fps, stationary }) {
     return stream
   }
   if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = navigator.mediaDevices.getDisplayMedia = capture
-  new MutationObserver(records => {
-    for (const { target } of records) {
-      const expires = Number(target.dataset.protectedUntil)
-      if (expires > 0) metrics.captureToOutput.push(performance.timeOrigin + performance.now() - expires + 5000)
+}
+
+function watchOutput() {
+  const stage = document.querySelector('[data-airgap-output]')
+  let previous = 0
+  const observer = new MutationObserver(() => {
+    const expires = Number(stage.dataset.protectedUntil)
+    if (expires && expires !== previous) window.pipelineMetrics.captureToOutput.push(performance.timeOrigin + performance.now() - expires + 5000)
+    previous = expires
+  })
+  observer.observe(stage, { attributes: true, attributeFilter: ['data-protected-until'] })
+  let lastPresented = 0
+  const presentation = () => {
+    const version = Number(stage.dataset.protectedUntil) || 0
+    if (version > performance.timeOrigin + performance.now()) {
+      window.pipelineMetrics.outputTicks++
+      if (lastPresented === version) window.pipelineMetrics.heldTicks++
     }
-  }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-protected-until'] })
+    lastPresented = version
+    requestAnimationFrame(presentation)
+  }
+  requestAnimationFrame(presentation)
 }
 
 function projectionMetrics() {
@@ -114,6 +131,7 @@ const browser = await chromium.launch({ channel, headless: true, args: [
 try {
   const samples = []
   for (const [source, targetFps, attach, stationary] of cases) {
+    if (attachedOnly && (!attach || stationary)) continue
     for (let run = 0; run < repeats; run++) {
       const context = await browser.newContext({ serviceWorkers: 'block' })
       const errors = []
@@ -132,6 +150,7 @@ try {
           await page.getByRole('button', { name: 'Broadcast Output' }).click()
           popup = await event
           await popup.getByLabel('AirGap Shield sanitized broadcast output').waitFor()
+          await popup.evaluate(watchOutput)
         }
         await page.getByRole('button', { name: source === 'screen' ? 'Share Screen' : 'Start Webcam' }).click()
         await page.waitForFunction(() => window.pipelineMetrics.sampleAges.length > 0)
@@ -157,10 +176,13 @@ try {
         const result = await popup?.evaluate(projectionMetrics)
         const projectMs = result?.projectMs.slice(previous.projectMs.length) ?? []
         const captureToOutput = result?.captureToOutput.slice(previous.captureToOutput.length) ?? []
+        if (popup && projectMs.length) assert.ok(captureToOutput.length, 'The attached output must report its capture timestamps')
+        const protectedTicks = result ? result.outputTicks - previous.outputTicks : 0
         samples.push({ source, targetFps, attach, stationary, run: run + 1, ...counts,
           projectionHz: +(projectMs.length * 1000 / elapsed).toFixed(2),
           shieldPaints: result ? result.shieldPaints - previous.shieldPaints : 0,
           shieldPercent: result ? Math.min(100, +((result.shieldMs - previous.shieldMs) * 100 / elapsed).toFixed(2)) : null,
+          heldPercent: protectedTicks ? +((result.heldTicks - previous.heldTicks) * 100 / protectedTicks).toFixed(2) : null,
           captureToOutputP50Ms: percentile(captureToOutput, 0.5), captureToOutputP95Ms: percentile(captureToOutput, 0.95),
           bitmapP50Ms: percentile(sampleAges, 0.5), bitmapP95Ms: percentile(sampleAges, 0.95),
           projectionP50Ms: percentile(projectMs, 0.5), projectionP95Ms: percentile(projectMs, 0.95) })

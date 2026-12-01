@@ -1,5 +1,7 @@
 # XCrypt privacy reliability report
 
+The follow-up [broadcast performance report](broadcast-performance-report.md) covers Phase 2. It records the source-driven sampling and four-slot queue, the stronger per-projection leak regression, and the small-font and steep-card OCR measurements. The earlier results below describe the checkpoint architecture and test environment.
+
 ## 1. Executive summary
 
 The broadcast canvas and Studio clipboard share a fail-closed release path. The gate approves only the raster sent to the perception worker and uses opaque masks. It holds a prior eligible raster briefly during new analysis and switches to a privacy screen when coverage expires or the worker fails. Agent Guard uses the same per-adapter coverage check for image exports. Local previews remain interactive and can show sensitive pixels.

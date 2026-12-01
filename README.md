@@ -22,7 +22,7 @@ Faces start off in Live Studio's Work and Gaming modes. Toggle **Faces** in the 
 
 The local preview follows the current source with **0 ms intentional delay**. It can show sensitive content while analysis is pending or whenever a detector misses it. Broadcast Output and Copy Frame use only a completed, exact sampled raster with opaque masks under the current source and policy. The default **1-second broadcast delay** is a minimum release time. The output holds the last eligible raster for up to five seconds from capture and shows a privacy screen when coverage is unavailable. A zero-delay setting keeps the same coverage gate. Blur, Pixelate and Tap-to-Unblur apply to the preview.
 
-**Vision Overlay** shows text and face geometry, stage timings, mask age and broadcast counters. It can show a detected face with face masking disabled. Source FPS measures video frame presentations, and scan throughput and preview draws have separate diagnostics. Preview tracks match by category and spatial overlap, with bounded retention based on recent scan latency. Model readiness indicates adapter health. Text and face detection can still miss content.
+**Vision Overlay** shows text and face geometry, stage timings, mask age and broadcast counters. Ochre outlines show recognized text or observed faces, dashed gray marks unreadable candidates, and red marks risk-classified regions. It can show a detected face with face masking disabled. Source FPS measures video frame presentations. Scan throughput and preview draws have separate diagnostics. Preview tracks match by category and spatial overlap, with bounded retention measured from capture. Model readiness indicates adapter health. Text and face detection can still miss content.
 
 ## Architecture
 
@@ -85,7 +85,7 @@ npm run build
 npm run preview
 ```
 
-With preview running and Edge installed, run `node scripts/verify-privacy.mjs` for synthetic browser checks.
+With preview running and Edge installed, run `node scripts/verify-privacy.mjs` for synthetic browser checks. The broadcast and OCR benchmarks, measured results, and physical acceptance steps are in the [broadcast performance report](docs/broadcast-performance-report.md).
 
 Open `http://127.0.0.1:4173/studio`. Wait for the service worker to activate, disconnect networking, reload `/studio` and `/agent`, and exercise real image/camera inference. The scan cadence is a requested minimum interval. Only one scan is outstanding, so slow inference limits the effective rate without blocking the preview.
 
