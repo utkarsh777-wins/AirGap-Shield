@@ -70,7 +70,8 @@ function instrument({ source, fps, stationary }) {
     const dim = fps === 9
     const stream = canvas.captureStream(0)
     const [track] = stream.getVideoTracks()
-    metrics.settings = track.getSettings()
+    const { width, height, aspectRatio, frameRate, resizeMode } = track.getSettings()
+    metrics.settings = { width, height, aspectRatio, frameRate, resizeMode }
     const paint = () => {
       const n = stationary ? 0 : ++metrics.source
       if (stationary) metrics.source++

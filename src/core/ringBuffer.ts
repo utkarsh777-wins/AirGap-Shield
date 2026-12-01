@@ -15,6 +15,10 @@ export class FrameRing<T extends OwnedFrame> {
   }
 
   get size() { return this.count }
+  get nextRelease() {
+    const next = this.slots[this.head]
+    return next ? next.timestamp + this.delay : undefined
+  }
 
   push(timestamp: number, frame: T) {
     if (!Number.isFinite(timestamp) || timestamp < this.last) throw new RangeError('Timestamps must be monotonic')
@@ -30,6 +34,18 @@ export class FrameRing<T extends OwnedFrame> {
     const { frame, timestamp } = this.shift()
     try { draw(frame, timestamp) } finally { frame.close() }
     return true
+  }
+
+  consumeLatest(now: number, draw: (frame: T, timestamp: number) => void) {
+    let skipped = 0
+    while (this.count > 1) {
+      const next = this.slots[(this.head + 1) % this.capacity]!
+      if (now < next.timestamp + this.delay) break
+      this.shift().frame.close()
+      skipped++
+    }
+    this.consume(now, draw)
+    return skipped
   }
 
   setDelay(delay: Delay) {

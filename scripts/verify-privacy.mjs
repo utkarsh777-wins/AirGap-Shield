@@ -243,7 +243,10 @@ async function verifyStudio() {
             ctx.fillStyle = '#101010'
             ctx.fillRect(x, 80, 4, 90)
           }
-          if (control.scene !== 'clean') {
+          if (control.scene === 'single-change') {
+            ctx.fillStyle = '#fa2222'
+            ctx.fillRect(178, 76, 6, 8)
+          } else if (control.scene !== 'clean') {
             ctx.fillStyle = '#fa2222'
             ctx.fillRect(60, 60, 100, 75)
           }
@@ -300,6 +303,20 @@ async function verifyStudio() {
     await popup.evaluate(() => {
       const ctx = document.querySelector('canvas[data-airgap-output]').getContext('2d')
       window.exposedMarker = false
+      window.projectedFrames = 0
+      const inspect = () => {
+        const { data } = ctx.getImageData(59, 58, 128, 80)
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > 200 && data[i + 1] < 70) window.exposedMarker = true
+        }
+      }
+      // Inspect every synchronous projection as well as rendered animation frames.
+      const drawImage = ctx.drawImage
+      ctx.drawImage = function (...args) {
+        drawImage.apply(this, args)
+        window.projectedFrames++
+        inspect()
+      }
       const watchPixel = () => {
         const [r, g] = ctx.getImageData(100, 100, 1, 1).data
         if (r > 200 && g < 70) window.exposedMarker = true
@@ -318,6 +335,15 @@ async function verifyStudio() {
     await assertPixel(popup, stage, 100, 100, hold)
     await page.evaluate(() => { window.privacyTest.scene = 'clean' })
     await assertPixel(popup, stage, 100, 100, [255, 255, 255, 255])
+    const scans = await page.evaluate(() => window.privacyTest.scans)
+    await page.waitForFunction(scans => window.privacyTest.scans > scans, scans)
+    const cleanScan = await page.evaluate(() => {
+      window.privacyTest.scene = 'single-change'
+      return window.privacyTest.scans
+    })
+    await assertPixel(page, '.viewport canvas', 181, 80, [250, 34, 34, 255], 4)
+    await assertPixel(popup, stage, 181, 80, [255, 255, 255, 255])
+    assert.equal(await page.evaluate(() => window.privacyTest.scans), cleanScan)
     await page.evaluate(() => { window.privacyTest.scene = 'sensitive' })
     await assertPixel(popup, stage, 100, 100, solid)
     await page.getByRole('button', { name: 'Solid', exact: true }).click()
@@ -359,6 +385,11 @@ async function verifyStudio() {
     await page.getByRole('button', { name: 'Stop capture' }).click()
     await assertPixel(popup, stage, 100, 100, hold)
     assert.equal(await popup.evaluate(() => window.exposedMarker), false)
+    assert.ok(await popup.evaluate(() => window.projectedFrames > 0), 'Every projection must be inspected')
+    await popup.close()
+    const reattach = page.waitForEvent('popup')
+    await page.getByRole('button', { name: 'Broadcast Output' }).click()
+    await assertPixel(await reattach, stage, 100, 100, hold)
     console.log('Studio popup pixel checks passed (initialization, delay overrun, transient, each preview style, opaque output, reveal, expiry, source switch, crash).')
   } finally { await context.close() }
 }

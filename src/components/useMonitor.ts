@@ -55,7 +55,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     }
     const ctx = output.current?.getContext('2d', { alpha: false })
     if (ctx) paintPrivacyScreen(ctx)
-    if (projector.current) projectFrame(projector.current)
+    if (projector.current?.isConnected) projectFrame(projector.current)
   }, [])
 
   const getProtectedFrame = () => {
@@ -103,7 +103,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
     let policy = latest.current.policy
     let observations: Region[] = [], reported: Region[] = []
     let observationsExpire = 0, frameId = 0, maskHold = TRACK_HOLD
-    let latency = 0, lastScan = -Infinity, raf = 0, draws = 0, expiryTimer = 0, scans = 0
+    let latency = 0, lastScan = -Infinity, raf = 0, draws = 0, expiryTimer = 0, releaseTimer = 0, scans = 0
     let presented = 0, previousPresented = 0, statsPresented = 0, videoCallback = 0, lastSampledFrame = -1
     let skipped = 0, rejected = 0, released = 0, samplingMs = 0
     let presentedAt = 0, lastDecoded = -1, lastMediaTime = -1, previewDirty = true
@@ -151,6 +151,8 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       rejected += ring.size
       ring.clear()
       window.clearTimeout(expiryTimer)
+      window.clearTimeout(releaseTimer)
+      releaseTimer = 0
       concealOutput()
     }
 
@@ -178,6 +180,7 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         pool.release(pixels)
         throw error
       }
+      if (!releaseTimer) releaseDue()
     }
 
     function publish(frame: ApprovedFrame, now: number) {
@@ -187,9 +190,27 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
       setStats(previous => previous.output === 'protected' ? previous : { ...previous, output: 'protected' })
       released++
       const target = projector.current
-      if (target) projectFrame(target, { canvas: program, expires: frame.expires })
+      if (target?.isConnected) projectFrame(target, { canvas: program, expires: frame.expires })
       window.clearTimeout(expiryTimer)
-      expiryTimer = window.setTimeout(concealOutput, Math.max(0, frame.expires - performance.now()))
+      expiryTimer = window.setTimeout(() => {
+        if (ring.nextRelease !== undefined && ring.nextRelease <= performance.now()) releaseDue()
+        if (performance.now() >= published.current.expires) concealOutput()
+      }, Math.max(1, Math.ceil(frame.expires - performance.now())))
+    }
+
+    function releaseDue() {
+      window.clearTimeout(releaseTimer)
+      releaseTimer = 0
+      if (disposed || stopped) return
+      if (observedRevision !== revision.current || player.readyState < 2) { block(); return }
+      try {
+        const now = performance.now()
+        rejected += ring.consumeLatest(now, frame => publish(frame, now))
+        const next = ring.nextRelease
+        if (next !== undefined) releaseTimer = window.setTimeout(releaseDue, Math.max(1, Math.ceil(next - performance.now())))
+      } catch {
+        stopWorker('Broadcast held · masks could not be rendered')
+      }
     }
 
     function onResponse({ data }: MessageEvent<Response>) {
@@ -315,7 +336,6 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         }
         if (pending && now - pending.timestamp > WORKER_TIMEOUT) stopWorker('Scan timed out. Restart capture to retry.')
         if (!ready && now - started > WORKER_TIMEOUT) stopWorker('Vision startup timed out. Restart capture to retry.')
-        if (published.current.expires && now >= published.current.expires) concealOutput()
         if (player.readyState < 2 || !player.videoWidth || !player.videoHeight) {
           if (ring.size || published.current.expires) block()
           return
@@ -358,8 +378,6 @@ export function useMonitor(canvas: RefObject<HTMLCanvasElement | null>, source: 
         }
         if (!showing) { showing = true; setState('') }
         previousPresented = presented
-        while (ring.consume(now, frame => publish(frame, now))) { /* Older analyzed samples may expire in the queue. */ }
-
         if (changed) reported = visible.current
         if (now - lastStats >= 500) {
           const perSecond = 1000 / (now - lastStats)

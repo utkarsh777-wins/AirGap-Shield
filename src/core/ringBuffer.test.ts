@@ -36,6 +36,20 @@ it('closes a borrowed frame even if drawing fails', () => {
   expect(f.close).toHaveBeenCalledTimes(1)
   expect(ring.size).toBe(0)
 })
+
+it('skips superseded releases without drawing them after a scheduling pause', () => {
+  const ring = new FrameRing(4, 1000)
+  const frames = Array.from({ length: 4 }, frame)
+  frames.forEach((value, index) => ring.push(index * 400, value))
+  const draw = vi.fn()
+  expect(ring.nextRelease).toBe(1000)
+  expect(ring.consumeLatest(1875, draw)).toBe(2)
+  expect(draw).toHaveBeenCalledExactlyOnceWith(frames[2], 800)
+  expect(ring.nextRelease).toBe(2200)
+  expect(frames[3].close).not.toHaveBeenCalled()
+  ring.clear()
+  frames.forEach(value => expect(value.close).toHaveBeenCalledTimes(1))
+})
 it('flushes on delay change and accepts a new time origin', () => {
   const ring = new FrameRing(2, 0)
   const old = frame()
