@@ -13,7 +13,7 @@ it('retries the same OCR bitmap once with WASM after the WebGPU detector rejects
     .mockResolvedValue(cpu as unknown as ort.InferenceSession)
   const drawImage = vi.fn()
   vi.stubGlobal('navigator', { gpu: { requestAdapter: async () => ({}) } })
-  vi.stubGlobal('self', { location: { origin: 'http://localhost' } })
+  vi.stubGlobal('self', { crossOriginIsolated: false, location: { origin: 'http://localhost' } })
   vi.stubGlobal('fetch', async () => new Response('test fixture'))
   vi.stubGlobal('OffscreenCanvas', class {
     constructor(public width: number, public height: number) {}
@@ -22,8 +22,9 @@ it('retries the same OCR bitmap once with WASM after the WebGPU detector rejects
   const adapter = new OnnxPaddleAdapter()
   try {
     await adapter.init()
+    expect(ort.env.wasm.numThreads).toBe(1)
     const bitmap = { width: 32, height: 32 } as ImageBitmap
-    await expect(adapter.scan({ timestamp: 1, bitmap })).resolves.toEqual([])
+    await expect(adapter.scan(bitmap)).resolves.toEqual([])
     expect(gpu.release).toHaveBeenCalledOnce()
     expect(drawImage.mock.calls).toEqual([[bitmap, 0, 0, 32, 32], [bitmap, 0, 0, 32, 32]])
     expect(adapter.backend).toBe('wasm')
@@ -31,7 +32,7 @@ it('retries the same OCR bitmap once with WASM after the WebGPU detector rejects
       { executionProviders: ['webgpu', 'wasm'] }, { executionProviders: ['wasm'] }, { executionProviders: ['wasm'] },
     ])
     cpu.run.mockRejectedValueOnce(new Error('CPU failure'))
-    await expect(adapter.scan({ timestamp: 2, bitmap })).rejects.toMatchObject({ fault: 'ocr-detect' })
+    await expect(adapter.scan(bitmap)).rejects.toMatchObject({ fault: 'ocr-detect' })
     expect(create).toHaveBeenCalledTimes(3)
   } finally {
     adapter.dispose()

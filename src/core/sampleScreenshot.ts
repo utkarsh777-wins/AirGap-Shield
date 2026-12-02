@@ -1,5 +1,5 @@
 export interface SampleScreenshot {
-  dataUrl: string
+  canvas: HTMLCanvasElement
   text: string
 }
 
@@ -80,5 +80,5 @@ export function createSampleScreenshot(): SampleScreenshot {
     'Verification OTP 048216',
   ].join('\n')
 
-  return { dataUrl: canvas.toDataURL('image/png'), text }
+  return { canvas, text }
 }

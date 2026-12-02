@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "XCrypt Agent policy v1",
+  "description": "Shared detector settings. Text allowlist rules take precedence over built-in and blocklist matches. Face analysis is controlled separately.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "enabled",
+    "blurFaces",
+    "maskStyle"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "enabled": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "api-key",
+          "jwt",
+          "env",
+          "entropy",
+          "discord-token",
+          "credit-card",
+          "aadhaar",
+          "pan",
+          "upi",
+          "email",
+          "ipv4",
+          "ipv6",
+          "otp",
+          "phone",
+          "call-banner",
+          "name",
+          "id-number",
+          "dob",
+          "expiry-date",
+          "address",
+          "discord"
+        ]
+      }
+    },
+    "blurFaces": {
+      "type": "boolean",
+      "default": true
+    },
+    "maskStyle": {
+      "enum": [
+        "blur",
+        "pixelate",
+        "solid"
+      ],
+      "default": "blur",
+      "description": "Preview style. XCrypt Agent exports opaque image masks."
+    },
+    "blocklist": {
+      "$ref": "#/$defs/ruleList",
+      "description": "Literal, case-insensitive substring rules. A built-in detection takes priority over an overlapping blocklist match."
+    },
+    "blocklistRegex": {
+      "$ref": "#/$defs/regexList",
+      "description": "ECMAScript patterns evaluated globally and case-insensitively. Empty matches are skipped."
+    },
+    "allowlist": {
+      "$ref": "#/$defs/ruleList",
+      "description": "Literal, case-insensitive substring rules. Any overlap suppresses the entire built-in or custom candidate. Omitting this property leaves the list empty."
+    },
+    "allowlistRegex": {
+      "$ref": "#/$defs/regexList",
+      "description": "ECMAScript patterns evaluated globally and case-insensitively. Any nonempty match overlapping a candidate suppresses that candidate."
+    },
+    "entropyThreshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 8,
+      "default": 3.7
+    },
+    "confidenceThreshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0,
+      "description": "Image-only threshold. Observations below the cutoff are conservatively masked as unreadable."
+    }
+  },
+  "$defs": {
+    "ruleList": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "\\S"
+      }
+    },
+    "regexList": {
+      "$ref": "#/$defs/ruleList",
+      "items": {
+        "type": "string",
+        "format": "regex"
+      },
+      "type": "array"
+    }
+  }
+}

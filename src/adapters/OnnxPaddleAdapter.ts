@@ -1,11 +1,11 @@
 import * as ort from 'onnxruntime-web/webgpu'
-import type { Observation, OcrTimings, PerceptionAdapter, ScanFrame } from './PerceptionAdapter'
+import type { Observation, PerceptionAdapter } from './PerceptionAdapter'
 import { faultFrom, VisionError } from '../workers/visionFault'
 
 const DET_URL = '/models/paddle/det.onnx'
 const REC_URL = '/models/paddle/rec.onnx'
 const KEYS_URL = '/models/paddle/keys.txt'
-const DET_SIZE = 960
+const DET_SIZE = 1280
 const SCREEN_DET_SIZE = 1280
 const REC_HEIGHT = 32
 const MAX_REC_WIDTH = 960
@@ -68,8 +68,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     ort.env.wasm.wasmPaths = {
       wasm: new URL('/ort/ort-wasm-simd-threaded.asyncify.wasm', self.location.origin).href,
     }
-    // Keep the worker free of SharedArrayBuffer/COOP requirements. Local WASM
-    // still runs at interactive speed for one throttled OCR scan.
+    // Single-threaded WASM also works without cross-origin isolation.
     ort.env.wasm.numThreads = 1
     ort.env.logLevel = 'error'
 
@@ -90,16 +89,13 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
       : 'DBNet ' + detector.backend + ' / CRNN ' + recognizer.backend
   }
 
-  async scan(frame: ScanFrame, timings?: OcrTimings): Promise<Observation[]> {
+  async scan(bitmap: ImageBitmap): Promise<Observation[]> {
     if (!this.detector || !this.recognizer) throw new Error('PaddleOCR models are not initialized.')
-    const bitmap = frame.bitmap
-    if (!bitmap) return []
 
-    const started = performance.now()
-    const scale = scaleFor(bitmap.width, bitmap.height, frame.source === 'screen' ? SCREEN_DET_SIZE : DET_SIZE)
+    const scale = scaleFor(bitmap.width, bitmap.height, DET_SIZE)
     let detection
     try {
-      detection = await this.detect(bitmap, scale, frame.source)
+      detection = await this.detect(bitmap, scale)
     } catch (error) {
       if (!this.detectorModel || faultFrom(error, 'ocr-preprocess') !== 'ocr-detect') {
         throw new VisionError(faultFrom(error, 'ocr-preprocess'), error)
@@ -113,12 +109,10 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
       await failed.release().catch(() => {})
       this.backend = 'wasm'
       this.detector = (await createSession(model, false)).session
-      detection = await this.detect(bitmap, scale, frame.source)
+      detection = await this.detect(bitmap, scale)
         .catch(failure => { throw new VisionError(faultFrom(failure, 'ocr-preprocess'), failure) })
     }
     const { boxes, inverted } = detection
-    const detectionDone = performance.now()
-    if (timings) timings.detectorMs = detectionDone - started
     if (!boxes.length) return []
 
     const observations: Observation[] = []
@@ -141,11 +135,10 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
         },
       })
     }
-    if (timings) timings.recognitionMs = performance.now() - detectionDone
     return observations
   }
 
-  private async detect(bitmap: ImageBitmap, scale: Scale, source: ScanFrame['source']) {
+  private async detect(bitmap: ImageBitmap, scale: Scale) {
     const session = this.detector!
     const canvas = this.detectorCanvas ??= new OffscreenCanvas(scale.dw, scale.dh)
     if (canvas.width !== scale.dw) canvas.width = scale.dw
@@ -153,7 +146,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
     const c = canvas.getContext('2d', { willReadFrequently: true })!
     c.drawImage(bitmap, 0, 0, scale.dw, scale.dh)
     const pixels = c.getImageData(0, 0, scale.dw, scale.dh).data
-    const inverted = source === 'screen' && darkScreen(pixels, scale.dw, scale.dh)
+    const inverted = darkScreen(pixels, scale.dw, scale.dh)
     if (inverted) invertRgb(pixels)
     const size = scale.dw * scale.dh
     if (this.detectionInput?.length !== 3 * size) this.detectionInput = new Float32Array(3 * size)
@@ -171,7 +164,7 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
         .catch(error => { throw new VisionError('ocr-detect', error) })
       try {
         const map = result[session.outputNames[0]].data as Float32Array
-        return { boxes: connectedTextBoxes(map, scale, bitmap.width, bitmap.height, source), inverted }
+        return { boxes: connectedTextBoxes(map, scale, bitmap.width, bitmap.height), inverted }
       }
       finally { for (const value of Object.values(result)) value.dispose() }
     } finally { tensor.dispose() }
@@ -274,7 +267,7 @@ async function fetchText(url: string) {
  * thresholded map is a compact approximation of OpenCV contours and is enough
  * for screenshots without pulling a full computer-vision bundle.
  */
-function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH: number, source: ScanFrame['source']): Box[] {
+function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH: number): Box[] {
   const w = scale.dw, h = scale.dh
   const mask = new Uint8Array(w * h)
   for (let i = 0; i < mask.length; i++) if (map[i] >= BOX_THRESHOLD) mask[i] = 1
@@ -318,8 +311,8 @@ function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH:
     const varianceY = (squaredY / count - meanY * meanY) / scale.ratioHeight ** 2
     const covariance = (cross / count - meanX * meanY) / (scale.ratioWidth * scale.ratioHeight)
     const slope = Math.atan2(2 * covariance, varianceX - varianceY) / 2
-    const longestTilt = source === 'webcam' ? 0.68 : 0.5
-    const elongated = source === 'webcam' && Math.hypot(varianceX - varianceY, 2 * covariance) > (varianceX + varianceY) * 0.6
+    const longestTilt = 0.68
+    const elongated = Math.hypot(varianceX - varianceY, 2 * covariance) > (varianceX + varianceY) * 0.6
     const angle = (bw > bh * 1.5 || elongated && bw >= bh) && Math.abs(slope) >= 0.035 && Math.abs(slope) < longestTilt ? slope : 0
     const cos = Math.cos(angle), sin = Math.sin(angle)
     let left = minX / scale.ratioWidth, right = maxX / scale.ratioWidth

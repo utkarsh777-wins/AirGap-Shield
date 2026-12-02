@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { kinds, type Policy } from './policy'
-import { redactionToken, sanitizeTextPayload } from './sanitizer'
+import { defaultAgentPolicy as all } from './policy'
+import { redactionToken } from './audit'
+import { sanitizeTextPayload } from './sanitizer'
 
-const all: Policy = { enabled: kinds }
 const fixed = new Date('2026-11-30T10:00:00.000Z')
 
 describe('sanitizeTextPayload', () => {
   it('removes the full quoted value of a multiword credential assignment', () => {
-    const result = sanitizeTextPayload('DB_PASSWORD="fictional passphrase only"', { enabled: ['env'] })
+    const result = sanitizeTextPayload('DB_PASSWORD="fictional passphrase only"', { ...all, enabled: ['env'] })
     expect(result.sanitizedText).toBe('DB_PASSWORD="[REDACTED_ENV_SECRET]"')
     expect(JSON.stringify(result.auditEntries)).not.toContain('fictional')
   })
@@ -39,8 +39,8 @@ describe('sanitizeTextPayload', () => {
     expect(serialized).toContain('[REDACTED_AADHAAR]')
   })
 
-  it('honours whitelist overrides and leaves clean text untouched', () => {
-    const policy = { ...all, whitelist: ['player@example.test'] }
+  it('honours allowlist overrides and leaves clean text untouched', () => {
+    const policy = { ...all, allowlist: ['player@example.test'] }
     expect(sanitizeTextPayload('mail player@example.test', policy, fixed)).toMatchObject({
       sanitizedText: 'mail player@example.test', detections: [], auditEntries: [],
     })
@@ -54,6 +54,6 @@ describe('sanitizeTextPayload', () => {
     expect(redactionToken('env')).toBe('[REDACTED_ENV_SECRET]')
     expect(redactionToken('entropy')).toBe('[REDACTED_HIGH_ENTROPY]')
     expect(redactionToken('custom')).toBe('[REDACTED_CUSTOM]')
-    expect(redactionToken('nsfw-sensitive')).toBe('[REDACTED_NSFW_SENSITIVE]')
+    expect(redactionToken('unreadable')).toBe('[REDACTED_UNREADABLE]')
   })
 })

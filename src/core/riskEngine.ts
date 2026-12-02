@@ -1,4 +1,4 @@
-import { type Policy, type RiskKind } from './policy'
+import type { AgentPolicy, RiskKind } from './policy'
 
 export interface Finding { kind: RiskKind | 'custom'; value: string; start: number; end: number }
 interface Rule {
@@ -99,7 +99,7 @@ const fieldStart = new RegExp(`^(?:${fieldLabel})[ \\t]*[:：=]`, 'i')
 const inlineFields = Object.entries(fieldLabels).map(([kind, label]) => ({
   kind: kind as keyof typeof fieldLabels,
   label: new RegExp(`^(?:${label})[\\s:：=#.–-]*$`, 'i'),
-  pattern: new RegExp(String.raw`(?:^[ \t]*|(?<=[ \t])(?=(?:${label})[ \t]*[:：=]))(?:${label})(?:[ \t]*[:：=–-][ \t]*|[ \t]+)(?<value>\S[^\r\n]*?)(?=[ \t]+(?:${fieldLabel})[ \t]*[:：=]|[ \t]*$)`, 'gim'),
+  pattern: new RegExp(String.raw`(?:^[ \t]*|(?<=[ \t])(?=(?:${label})[ \t]*[:：=]))(?:${label})(?:(?<nextLine>[ \t]*[:：=–-]?[ \t]*\r?\n[ \t]*)|[ \t]*[:：=–-][ \t]*|[ \t]+)(?<value>\S[^\r\n]*?)(?=[ \t]+(?:${fieldLabel})[ \t]*[:：=]|[ \t]*$)`, 'gim'),
 }))
 
 export function isFieldLabel(text: string): boolean {
@@ -118,30 +118,50 @@ export function looksLikeAddressLine(text: string): boolean {
   return /\b(?:street|road|lane|avenue|drive|ward|sector|block|floor|apartment|flat|district|city|village|colony|postal|pin|zip|p\.?\s*o\.?)\b|\b\d{5,6}\b|\p{L}[\p{L} .'-]+,\s*[\p{L}\p{N}]/iu.test(text)
 }
 
-export function detect(text: string, policy: Policy): Finding[] {
-  const findings: Finding[] = []
-  const spans = (keywords: readonly string[] = [], patterns: readonly string[] = []) => {
-    const result: { start: number; end: number; value: string }[] = []
-    for (const pattern of [...keywords.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), ...patterns]) {
-      for (const match of text.matchAll(new RegExp(pattern, 'gi'))) {
-        if (match[0]) result.push({ start: match.index!, end: match.index! + match[0].length, value: match[0] })
-      }
+type Span = Pick<Finding, 'start' | 'end' | 'value'>
+const overlaps = (a: Span, b: Span) => a.start < b.end && a.end > b.start
+
+function ruleSpans(text: string, keywords: readonly string[] = [], patterns: readonly string[] = []): Span[] {
+  const result: Span[] = []
+  for (const pattern of [...keywords.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), ...patterns]) {
+    for (const match of text.matchAll(new RegExp(pattern, 'gi'))) {
+      if (match[0]) result.push({ start: match.index!, end: match.index! + match[0].length, value: match[0] })
     }
-    return result
   }
-  const allowed = spans(policy.whitelist, policy.whitelistRegex)
-  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && a.end > b.start
+  return result
+}
+
+export function allowlistSpans(text: string, policy: AgentPolicy): Span[] {
+  return ruleSpans(text, policy.allowlist, policy.allowlistRegex)
+}
+
+export function detect(text: string, policy: AgentPolicy): Finding[] {
+  const findings: Finding[] = []
+  const allowed = allowlistSpans(text, policy)
   for (const rule of rules) {
     if (!policy.enabled.includes(rule.kind)) continue
     for (const match of text.matchAll(rule.pattern)) {
-      const value = match.groups?.value ?? match.groups?.doubleQuoted ?? match.groups?.singleQuoted ?? match[0]
+      let value = match.groups?.value ?? match.groups?.doubleQuoted ?? match.groups?.singleQuoted ?? match[0]
+      if (rule.kind === 'entropy') {
+        // A public variable name should not add entropy to a short assignment value.
+        value = value.replace(/^[A-Z_][A-Z_0-9]*=(?=[^=])/, '')
+        if (value.length < 16 || entropy(value) < (policy.entropyThreshold ?? 3.7)) continue
+      }
       if (!value) continue
       const start = match.index! + match[0].lastIndexOf(value)
       const end = start + value.length
-      if (rule.kind === 'entropy' && entropy(value) < (policy.entropyThreshold ?? 3.7)) continue
       if (rule.accept && !rule.accept(value)) continue
-      if (findings.some(f => start < f.end && end > f.start)) continue
-      findings.push({ kind: rule.kind, value, start, end })
+      const candidate = { kind: rule.kind, value, start, end }
+      if (allowed.some(span => overlaps(span, candidate))) continue
+      if (rule.kind === 'env') {
+        // Keep a more specific match for an exact span. Mask the whole value
+        // when a specific match only covers part of an assignment.
+        for (let i = findings.length - 1; i >= 0; i--) {
+          const { start: innerStart, end: innerEnd } = findings[i]
+          if (start <= innerStart && innerEnd <= end && (start !== innerStart || end !== innerEnd)) findings.splice(i, 1)
+        }
+      }
+      if (!findings.some(f => overlaps(f, candidate))) findings.push(candidate)
     }
   }
   // Form values can include spaces or punctuation and span an existing
@@ -150,6 +170,7 @@ export function detect(text: string, policy: Policy): Finding[] {
     if (!policy.enabled.includes(kind)) continue
     for (const match of text.matchAll(pattern)) {
       let value = match.groups!.value
+      if (match.groups!.nextLine && startsWithFormField(value)) continue
       if (isFieldLabel(value) || !/[\p{L}\p{N}]/u.test(value)) continue
       if ((kind === 'dob' || kind === 'expiry-date' || kind === 'phone') && !/\d/.test(value)) continue
       if (kind === 'email' && !value.includes('@')) continue
@@ -163,6 +184,7 @@ export function detect(text: string, policy: Policy): Finding[] {
         }
       }
       const field = { kind, value, start, end: start + value.length }
+      if (allowed.some(span => overlaps(span, field))) continue
       if (findings.some(f => f.start === field.start && f.end === field.end)) continue
       for (let i = findings.length - 1; i >= 0; i--) {
         if (overlaps(findings[i], field)) findings.splice(i, 1)
@@ -170,8 +192,8 @@ export function detect(text: string, policy: Policy): Finding[] {
       findings.push(field)
     }
   }
-  for (const match of spans(policy.blacklist, policy.blacklistRegex)) {
-    if (!findings.some(f => overlaps(f, match))) findings.push({ ...match, kind: 'custom' })
+  for (const match of ruleSpans(text, policy.blocklist, policy.blocklistRegex)) {
+    if (!allowed.some(span => overlaps(span, match)) && !findings.some(f => overlaps(f, match))) findings.push({ ...match, kind: 'custom' })
   }
-  return findings.filter(f => !allowed.some(a => overlaps(f, a))).sort((a, b) => a.start - b.start)
+  return findings.sort((a, b) => a.start - b.start)
 }

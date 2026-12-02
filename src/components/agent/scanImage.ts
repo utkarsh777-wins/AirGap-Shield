@@ -1,22 +1,18 @@
-import type { Region } from '../../core/boxTracker'
-import type { Policy } from '../../core/policy'
-import { hasCompleteAnalysis, matchesSample, validRegion } from '../../core/broadcastCoverage'
-import type { AdapterName, Request, Response } from '../../workers/protocol'
+import type { ImageRegion } from '../../core/imageRegion'
+import type { AgentPolicy } from '../../core/policy'
+import { hasCompleteAnalysis, type ImageScanRequest, type ImageScanResponse } from '../../workers/protocol'
 
-export interface ImageScanResult {
-  regions: Region[]
-  opaqueMasks?: Region[]
-  note: string
-}
+export type ImageScanResult =
+  | { complete: true; regions: ImageRegion[]; note: string }
+  | { complete: false; note: string }
 
-/** Transfers one immutable raster and tears down the worker on completion, error or replacement. */
-export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy, signal: AbortSignal): Promise<ImageScanResult> {
+/** Transfers one raster to a dedicated worker for one scan, then tears it down. */
+export function scanImageBitmap(bitmap: ImageBitmap, policy: AgentPolicy, signal: AbortSignal): Promise<ImageScanResult> {
   return new Promise(resolve => {
     let settled = false
     let transferred = false
     let worker: Worker | undefined
     let timer = 0
-    const sample = { frameId: 1, revision: 0, timestamp: performance.now() }
     const finish = (result: ImageScanResult) => {
       if (settled) return
       settled = true
@@ -26,7 +22,7 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy, signal: Abo
       if (!transferred) bitmap.close()
       resolve(result)
     }
-    const fail = (note: string) => finish({ regions: [], note })
+    const fail = (note: string) => finish({ complete: false, note })
     const cancel = () => fail('Image scan replaced')
     if (signal.aborted) { cancel(); return }
     signal.addEventListener('abort', cancel, { once: true })
@@ -34,30 +30,18 @@ export function scanImageBitmap(bitmap: ImageBitmap, policy: Policy, signal: Abo
 
     const workerFailed = () => fail('Image worker unavailable. Export held.')
     try {
-      const activeWorker = new Worker(new URL('../../workers/perception.worker.ts', import.meta.url), { type: 'module' })
-      worker = activeWorker
+      worker = new Worker(new URL('../../workers/perception.worker.ts', import.meta.url), { type: 'module' })
       worker.onerror = worker.onmessageerror = workerFailed
-      worker.onmessage = ({ data }: MessageEvent<Response>) => {
-        if (settled) return
-        if (data.type === 'READY') {
-          if (transferred) { workerFailed(); return }
-          const request: Request = { type: 'SCAN_FRAME', frame: { ...sample, bitmap } }
-          try { activeWorker.postMessage(request, [bitmap]); transferred = true }
-          catch { workerFailed() }
-        } else if (data.type === 'SCAN_RESULT') {
-          if (!transferred || !matchesSample(sample, data)) { workerFailed(); return }
-          const covered = hasCompleteAnalysis(policy, data)
-          finish({
-            regions: data.regions.filter(validRegion),
-            opaqueMasks: covered ? [...data.regions, ...data.unreadable] : undefined,
-            note: covered ? 'Local image analysis complete · ' + data.latency.toFixed(0) + ' ms' : 'Image analysis degraded. Export held.',
-          })
-        } else {
-          fail('Image analysis failed. Export held.')
+      worker.onmessage = ({ data }: MessageEvent<ImageScanResponse>) => {
+        if (!hasCompleteAnalysis(policy, data)) {
+          const failed = data.adapters.filter(adapter => !adapter.ok).map(adapter => adapter.name === 'paddle' ? 'OCR' : 'face detection')
+          fail(failed.length ? failed.join(' and ') + ' unavailable. Export held.' : 'Invalid image analysis. Export held.')
+          return
         }
+        finish({ complete: true, regions: data.regions, note: 'Local image analysis complete · ' + data.latency.toFixed(0) + ' ms' })
       }
-      const adapters: AdapterName[] = policy.enabled.includes('face') ? ['paddle', 'face'] : ['paddle']
-      worker.postMessage({ type: 'INIT', adapters, policy } satisfies Request)
+      worker.postMessage({ bitmap, policy } satisfies ImageScanRequest, [bitmap])
+      transferred = true
     } catch {
       workerFailed()
     }

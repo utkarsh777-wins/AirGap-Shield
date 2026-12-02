@@ -1,5 +1,5 @@
 import { FaceDetector } from '@mediapipe/tasks-vision'
-import type { Observation, PerceptionAdapter, ScanFrame } from './PerceptionAdapter'
+import type { Observation, PerceptionAdapter } from './PerceptionAdapter'
 
 const WASM_ROOT = '/models/mediapipe'
 const MODEL = '/models/mediapipe/blaze_face_short_range.tflite'
@@ -34,10 +34,8 @@ export class MediaPipeFaceAdapter implements PerceptionAdapter {
     })
   }
 
-  async scan(frame: ScanFrame): Promise<Observation[]> {
+  async scan(bitmap: ImageBitmap): Promise<Observation[]> {
     if (!this.detector) throw new Error('MediaPipe FaceDetector is not initialized.')
-    const bitmap = frame.bitmap
-    if (!bitmap) return []
     const result = this.detector.detect(bitmap)
     const width = Math.max(1, bitmap.width)
     const height = Math.max(1, bitmap.height)

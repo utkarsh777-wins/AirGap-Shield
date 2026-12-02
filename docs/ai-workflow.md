@@ -1,4 +1,16 @@
-# AirGap Shield development log
+# XCrypt Agent development log
+
+## Agent-only split · 2026-12-03
+
+`/` now opens XCrypt Agent and `/agent` serves the same workspace. The streaming routes, capture loop, broadcast buffer and benchmark were removed. Their development history and reproduction commands below refer to the archived unified build at `v0.2-unified-baseline` and `archive/web-live-studio`.
+
+The version 1 `AgentPolicy` controls text categories, face analysis, preview mask style, and literal or regex blocklist and allowlist rules. Face masking is enabled by default. Each screenshot is analyzed in a dedicated worker. The preview and export are derived from the analyzed raster, and copy/download always use opaque masks. Image output is held on incomplete analysis. Image and DOM audit entries both serialize through the same constrained, value-free format.
+
+The policy schema, audit schema, and 45 risk vectors under `spec/` define the shared XCrypt-Creator contract. Vitest runs the corpus against the risk engine and sanitizer and checks the included adjacent-box layouts through image classification. The audit checks reject unknown fields, arbitrary tokens and category/token mismatches.
+
+`npx tsc --noEmit`, all 153 Vitest tests across seven files, and `npm run build` passed. Workbox precaches 23 unique entries totaling 49,266.05 KiB (48.11 MiB), with one ONNX Runtime WASM set. The Vite preview and Vercel use matching COOP/COEP headers. ONNX Runtime keeps its single-threaded WASM path.
+
+`node scripts/verify-privacy.mjs` passed in headless Chrome and Edge at 1440 and 390 px. Both routes loaded without horizontal overflow or console errors. With networking disabled, the service worker served the app and actual PaddleOCR and BlazeFace scans produced image masks. The checks also exercised DOM redaction, policy import and export, clipboard and drop inputs, opaque PNG export after a local reveal, and a schema-valid audit free of the fixture secrets. The browser observed zero failed or external HTTP requests.
 
 ## M1 · Offline shell
 

@@ -1,27 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react'
-import type { Region } from '../core/boxTracker'
-import { studioPolicy, type Policy, type Preset } from '../core/policy'
-import {
-  isRedactionCategory, redactionToken, sanitizeTextPayload,
-  type RedactionCategory, type SanitizerAuditEntry,
-} from '../core/sanitizer'
+import { auditEntry, auditLog } from '../core/audit'
+import type { ImageRegion } from '../core/imageRegion'
+import { defaultAgentPolicy, type AgentPolicy } from '../core/policy'
+import { sanitizeTextPayload } from '../core/sanitizer'
 import { createSampleScreenshot } from '../core/sampleScreenshot'
-import { downloadJson } from '../components/PolicyControls'
-import { RouteSwitch } from '../components/RouteSwitch'
+import { PolicyControls, downloadJson } from '../components/PolicyControls'
 import { RedactedImage } from '../components/agent/RedactedImage'
 import { scanImageBitmap } from '../components/agent/scanImage'
 import { paintMask } from '../components/masks'
 import { icons as I } from '../components/icons'
-import { labels, type Style } from '../store/session'
+import { labels } from '../components/categoryLabels'
 
-type AgentAuditEntry = SanitizerAuditEntry & { surface: 'text' | 'image' }
-interface LoadedImage { src: string; name: string }
-
-const modeChoices = [
-  { value: 'gaming', label: 'Gaming', icon: I.Gamepad2 },
-  { value: 'work', label: 'Work', icon: I.Briefcase },
-  { value: 'studio', label: 'Content Studio', icon: I.SlidersHorizontal },
-] as const
+interface LoadedImage { input: Blob | HTMLCanvasElement; name: string }
+interface AnalyzedImage { raster: HTMLCanvasElement; regions: ImageRegion[]; time: Date }
 
 const styleChoices = [
   { value: 'blur', label: 'Blur', icon: I.Blend },
@@ -29,32 +20,18 @@ const styleChoices = [
   { value: 'solid', label: 'Solid', icon: I.Square },
 ] as const
 
-function agentPolicy(preset: Preset): Policy {
-  const policy = studioPolicy(preset)
-  return preset === 'work' ? { ...policy, enabled: [...policy.enabled, 'face'] } : policy
-}
-
-function categoryOf(label: string): RedactionCategory {
-  return isRedactionCategory(label) ? label : 'custom'
-}
-
 function copyText(value: string) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(value)
   return Promise.reject(new Error('Clipboard unavailable'))
 }
 
 export function AgentGuardPage() {
-  const [preset, setPreset] = useState<Preset>('work')
-  const [policy, setPolicy] = useState<Policy>(() => agentPolicy('work'))
+  const [policy, setPolicy] = useState<AgentPolicy>(defaultAgentPolicy)
   const [rawText, setRawText] = useState('')
   const [image, setImage] = useState<LoadedImage | null>(null)
-  const [imageRegions, setImageRegions] = useState<Region[]>([])
+  const [analysis, setAnalysis] = useState<AnalyzedImage | null>(null)
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
-  const [scanTime, setScanTime] = useState(new Date().toISOString())
-  const [style, setStyle] = useState<Style>('blur')
-  const [intensity, setIntensity] = useState(58)
-  const [imageReady, setImageReady] = useState(false)
-  const [aiNote, setAiNote] = useState('Vision unavailable · paste text works immediately')
+  const [aiNote, setAiNote] = useState('Vision loads when you add an image')
   const [scanning, setScanning] = useState(false)
   const [toast, setToast] = useState('')
   const [airplane, setAirplane] = useState(true)
@@ -62,39 +39,31 @@ export function AgentGuardPage() {
   const [agentResult, setAgentResult] = useState('')
   const [running, setRunning] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
-  const preview = useRef<HTMLCanvasElement>(null)
   const scanSequence = useRef(0)
   const scanController = useRef<AbortController | null>(null)
   const exportRaster = useRef<HTMLCanvasElement | null>(null)
+  const previewRaster = useRef<HTMLCanvasElement | null>(null)
 
   const sanitized = useMemo(() => sanitizeTextPayload(rawText, policy), [rawText, policy])
-  const imageAudit = useMemo<AgentAuditEntry[]>(() => imageRegions.map(region => {
-    const category = categoryOf(region.label)
-    return {
-      time: scanTime, action: 'redacted', category,
-      token: redactionToken(category), offset: 0, surface: 'image',
-    }
-  }), [imageRegions, scanTime])
-  const audit = useMemo<AgentAuditEntry[]>(() => [
-    ...sanitized.auditEntries.map(entry => ({ ...entry, surface: 'text' as const })),
-    ...imageAudit,
-  ], [sanitized.auditEntries, imageAudit])
+  const imageRegions = analysis?.regions ?? []
+  const audit = useMemo(() => auditLog([
+    ...sanitized.auditEntries,
+    ...(analysis?.regions.map(region => auditEntry(region.label, 'image', analysis.time)) ?? []),
+  ]), [sanitized.auditEntries, analysis])
   const activeMasks = imageRegions.filter(region => !revealed.has(region.id)).length
-  const generatedAt = useMemo(() => new Date().toISOString(), [rawText, preset, image?.name, imageRegions.length])
 
   const payload = useMemo(() => ({
-    schema: 'airgap.agent_guard.v1',
-    generatedAt,
-    mode: preset,
-    policy: { preset, enabled: policy.enabled },
+    schema: 'xcrypt.agent.payload.v1',
+    generatedAt: new Date().toISOString(),
+    policy: { enabled: policy.enabled, blurFaces: policy.blurFaces },
     image: image ? {
-      state: scanning ? 'pending' : imageReady ? 'analyzed' : 'held',
+      state: scanning ? 'pending' : analysis ? 'analyzed' : 'held',
       pixelsIncluded: false,
-      detectedRegions: imageRegions.length,
+      detectedRegions: analysis?.regions.length ?? 0,
     } : null,
-    redactions: audit.map(entry => ({ category: entry.category, token: entry.token, surface: entry.surface })),
-    audit: audit.map(entry => ({ time: entry.time, action: entry.action, category: entry.category, token: entry.token, surface: entry.surface })),
-  }), [generatedAt, preset, policy.enabled, image, imageReady, scanning, imageRegions.length, audit])
+    redactions: audit.entries.map(({ category, token, surface }) => ({ category, token, surface })),
+    audit: audit.entries,
+  }), [policy.enabled, policy.blurFaces, image, analysis, scanning, audit])
 
   const payloadJson = useMemo(() => JSON.stringify(payload, null, 2), [payload])
 
@@ -105,39 +74,29 @@ export function AgentGuardPage() {
   }, [toast])
 
   useEffect(() => () => {
-    if (image?.src.startsWith('blob:')) URL.revokeObjectURL(image.src)
-  }, [image])
-  useEffect(() => () => {
     scanSequence.current++
     scanController.current?.abort()
     if (exportRaster.current) exportRaster.current.width = 0
+    if (previewRaster.current) previewRaster.current.width = 0
   }, [])
 
-  const choosePreset = (next: Preset) => {
-    if (next === preset) return
-    const nextPolicy = agentPolicy(next)
-    setPreset(next)
-    setPolicy(nextPolicy)
-    setRevealed(new Set())
-    if (image) void scanSource(image.src, nextPolicy)
-    setToast('Policy switched to ' + (next === 'studio' ? 'Content Studio' : next) + '.')
-  }
-
-  const scanSource = async (src: string, scanPolicy = policy) => {
+  const scanSource = async (input: LoadedImage['input'], scanPolicy = policy) => {
     const sequence = ++scanSequence.current
     scanController.current?.abort()
     const controller = new AbortController()
     scanController.current = controller
     if (exportRaster.current) exportRaster.current.width = 0
+    if (previewRaster.current) previewRaster.current.width = 0
     exportRaster.current = null
-    setImageReady(false)
-    setImageRegions([])
+    previewRaster.current = null
+    setAnalysis(null)
+    setRevealed(new Set())
     setScanning(true)
     setAiNote('Scanning locally…')
     let raster: HTMLCanvasElement | undefined
+    let output: HTMLCanvasElement | undefined
     try {
-      const blob = await (await fetch(src, { signal: controller.signal })).blob()
-      const decoded = await createImageBitmap(blob)
+      const decoded = await createImageBitmap(input)
       try {
         if (sequence !== scanSequence.current) return
         const scale = Math.min(1, 1400 / Math.max(decoded.width, decoded.height))
@@ -152,27 +111,35 @@ export function AgentGuardPage() {
       }
       const result = await scanImageBitmap(await createImageBitmap(raster), scanPolicy, controller.signal)
       if (sequence !== scanSequence.current) return
-      setImageRegions(result.regions)
-      setRevealed(new Set())
-      setScanTime(new Date().toISOString())
-      setAiNote(result.note)
-      if (result.opaqueMasks) {
-        const ctx = raster.getContext('2d', { alpha: false })!
+      if (result.complete) {
+        output = document.createElement('canvas')
+        output.width = raster.width
+        output.height = raster.height
+        const ctx = output.getContext('2d', { alpha: false })
+        if (!ctx) throw new Error('Export canvas unavailable')
+        ctx.drawImage(raster, 0, 0)
         const scratch = document.createElement('canvas')
-        for (const region of result.opaqueMasks) paintMask(ctx, scratch, region, 'solid', 0)
-        exportRaster.current = raster
-        setImageReady(true)
+        for (const region of result.regions) paintMask(ctx, scratch, region, 'solid')
+        exportRaster.current = output
+        previewRaster.current = raster
+        setAnalysis({ raster, regions: result.regions, time: new Date() })
       }
+      setAiNote(result.note)
       setToast(result.note)
     } catch {
       if (sequence !== scanSequence.current) return
-      setImageRegions([])
-      setAiNote('Vision unavailable · image could not be decoded')
-      setToast('The image could not be analyzed. Export held.')
+      setAiNote('Image processing unavailable')
+      setToast('The image could not be processed. Export held.')
     } finally {
-      if (raster && raster !== exportRaster.current) raster.width = 0
+      if (raster && raster !== previewRaster.current) raster.width = 0
+      if (output && output !== exportRaster.current) output.width = 0
       if (sequence === scanSequence.current) setScanning(false)
     }
+  }
+
+  const changePolicy = (next: AgentPolicy) => {
+    setPolicy(next)
+    if (image) void scanSource(image.input, next)
   }
 
   const acceptFile = (file: File) => {
@@ -184,11 +151,8 @@ export function AgentGuardPage() {
       setToast('Choose an image smaller than 20 MiB.')
       return
     }
-    const src = URL.createObjectURL(file)
-    setImage({ src, name: file.name })
-    setImageRegions([])
-    setRevealed(new Set())
-    void scanSource(src)
+    setImage({ input: file, name: file.name })
+    void scanSource(file)
   }
 
   const onFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -214,15 +178,12 @@ export function AgentGuardPage() {
 
   const loadSample = () => {
     const sample = createSampleScreenshot()
-    setImage({ src: sample.dataUrl, name: 'sample-id-credentials.png' })
-    setImageRegions([])
-    setRevealed(new Set())
+    setImage({ input: sample.canvas, name: 'sample-id-credentials.png' })
     setRawText(sample.text)
-    setScanTime(new Date().toISOString())
-    void scanSource(sample.dataUrl)
+    void scanSource(sample.canvas)
   }
 
-  const toggleRegion = (region: Region) => {
+  const toggleRegion = (region: ImageRegion) => {
     setRevealed(previous => {
       const next = new Set(previous)
       if (next.has(region.id)) next.delete(region.id)
@@ -240,7 +201,7 @@ export function AgentGuardPage() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = 'airgap-safe-screenshot.png'
+    link.download = 'xcrypt-safe-screenshot.png'
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     setToast('Analyzed image downloaded with opaque masks.')
@@ -316,27 +277,21 @@ export function AgentGuardPage() {
     }
   }
 
-  const downloadAudit = () => downloadJson('airgap-agent-audit.json', audit)
+  const downloadAudit = () => downloadJson('xcrypt-agent-audit.json', audit)
 
   return <>
-    <header className="topbar agent-topbar"><div className="top-inner">
+    <header className="topbar"><div className="top-inner">
       <div className="brand">
         <span className="brand-mark"><I.Bot/></span>
-        <span className="brand-title">Agent <b>Guard</b></span>
-        <span className="status-pill"><I.Shield/>PS 09 Lite</span>
-        <RouteSwitch active="agent"/>
-      </div>
-      <div className="header-center">
-        <span className="agent-header-title"><I.ScanText/>Browser-agent handoff sanitizer</span>
+        <span className="brand-title">XCrypt <b>Agent</b></span>
       </div>
       <div className="header-right">
-        <div className="telemetry" aria-label="Agent Guard telemetry">
+        <div className="telemetry" aria-label="Redaction counts">
           <span><span className="telemetry-label">Tokens</span><strong>{sanitized.detections.length}</strong></span>
           <span><span className="telemetry-label">Masks</span><strong>{activeMasks}</strong></span>
-          <span className="masks-metric"><span className="telemetry-label">Net</span><strong>{airplane ? '0' : 'ON'}</strong></span>
         </div>
-        <span className={'ai-pill' + (imageReady ? ' active' : '')} title={aiNote}>
-          <I.BrainCircuit/>{imageReady ? 'Image analyzed' : scanning ? 'Scanning image' : image ? 'Image export held' : 'Vision unavailable'}
+        <span className={'ai-pill' + (analysis ? ' active' : '')} title={aiNote}>
+          <I.BrainCircuit/>{analysis ? 'Image analyzed' : scanning ? 'Scanning image' : image ? 'Image export held' : 'Ready to scan'}
         </span>
       </div>
     </div></header>
@@ -349,22 +304,20 @@ export function AgentGuardPage() {
             <div className="rail-section">
               <div className="agent-intro">
                 <div>
-                  <h1>Sanitize before the agent leaves the browser</h1>
+                  <h1>Redact screenshots and page text</h1>
                   <p>Upload a screenshot or paste page text. Review for missed content before sharing.</p>
                 </div>
                 <span className="agent-intro-mark"><I.ShieldCheck/></span>
-              </div>
-              <div className="agent-policy-tabs" role="group" aria-label="Agent Guard policy">
-                {modeChoices.map(({ value, label, icon: Icon }) =>
-                  <button key={value} aria-pressed={preset === value} onClick={() => choosePreset(value)}>
-                    <Icon/><span>{label}</span>
-                  </button>)}
               </div>
             </div>
             <div className="agent-input-grid">
               <div className="agent-dropzone" tabIndex={0} onPaste={onPasteImage} onDrop={onDrop}
                 onDragOver={event => event.preventDefault()}
-                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') fileInput.current?.click() }}>
+                onKeyDown={event => {
+                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                  event.preventDefault()
+                  fileInput.current?.click()
+                }}>
                 <I.ImageUp/>
                 <strong>Drop, paste or choose a screenshot</strong>
                 <span>Focus here and press Ctrl+V to paste a screenshot.</span>
@@ -395,21 +348,24 @@ export function AgentGuardPage() {
               </div>
               <div className="agent-output-grid">
                 <div className="agent-image-panel">
-                  {image
-                    ? <RedactedImage src={image.src} regions={imageRegions} revealed={revealed}
-                      style={style} intensity={intensity} canvasRef={preview}/>
-                    : <div className="agent-empty"><I.ImageUp/><span>No screenshot loaded</span><small>Upload, paste or drop a screenshot to begin.</small></div>}
-                  {scanning && <div className="agent-scanning" role="status"><I.BrainCircuit/>On-device OCR running…</div>}
+                  {analysis
+                    ? <RedactedImage raster={analysis.raster} regions={analysis.regions} revealed={revealed} style={policy.maskStyle}/>
+                    : <div className="agent-empty">
+                        <I.ImageUp/>
+                        {scanning ? <span role="status">On-device vision running…</span>
+                          : image ? <span>{aiNote}</span>
+                            : <span>No screenshot loaded</span>}
+                      </div>}
                   <div className="agent-image-tools">
-                    <div className="dock-group" role="group" aria-label="Mask style">
+                    <div className="mask-styles" role="group" aria-label="Preview mask style">
                       {styleChoices.map(({ value, label, icon: Icon }) =>
-                        <button key={value} className="dock-btn" aria-pressed={style === value}
-                          onClick={() => setStyle(value)}><Icon/><span>{label}</span></button>)}
+                        <button key={value} className="mask-style" aria-pressed={policy.maskStyle === value}
+                          onClick={() => setPolicy({ ...policy, maskStyle: value })}><Icon/><span>{label}</span></button>)}
                     </div>
                     <div className="file-actions">
-                      <button type="button" disabled={!imageReady} onClick={() => void downloadImage()}><I.Download/>Download Safe Image</button>
-                      <button type="button" disabled={!imageReady} onClick={() => void copyImage()}><I.Copy/>Copy Safe Image</button>
-                      {image && <button type="button" onClick={() => void scanSource(image.src)} disabled={scanning}><I.Scan/>Rescan</button>}
+                      <button type="button" disabled={!analysis} onClick={() => void downloadImage()}><I.Download/>Download Safe Image</button>
+                      <button type="button" disabled={!analysis} onClick={() => void copyImage()}><I.Copy/>Copy Safe Image</button>
+                      {image && <button type="button" onClick={() => void scanSource(image.input)} disabled={scanning}><I.Scan/>Rescan</button>}
                     </div>
                   </div>
                 </div>
@@ -422,7 +378,7 @@ export function AgentGuardPage() {
                   <div className="chips" aria-label="Detected text categories">
                     {sanitized.detections.map((detection, index) =>
                       <span className="chip" key={detection.token + index}>
-                        <code>{labels[detection.category] ?? detection.category}</code><span className="chip-token">{detection.token}</span>
+                        <code>{labels[detection.category]}</code><span className="chip-token">{detection.token}</span>
                       </span>)}
                     {!sanitized.detections.length && <span className="empty">No text secrets detected.</span>}
                   </div>
@@ -432,24 +388,25 @@ export function AgentGuardPage() {
             <div className="rail-section">
               <div className="rail-title">
                 <h3><I.Scan/>Detected regions &amp; redaction audit</h3>
-                <span>{audit.length} entries</span>
+                <span>{audit.entries.length} entries</span>
               </div>
               <div className="region-list">
-                {imageRegions.map(region =>
-                  <button key={region.id} className={'region' + (revealed.has(region.id) ? ' revealed' : '')}
-                    onClick={() => toggleRegion(region)}>
-                    {revealed.has(region.id) ? <I.Unlock/> : <I.Lock/>}
-                    {labels[region.label] ?? region.label}
-                  </button>)}
+                {imageRegions.map(region => region.label === 'unreadable'
+                  ? <span key={region.id} className="region"><I.Lock/>{labels[region.label]}</span>
+                  : <button key={region.id} className={'region' + (revealed.has(region.id) ? ' revealed' : '')}
+                      aria-pressed={revealed.has(region.id)} onClick={() => toggleRegion(region)}>
+                      {revealed.has(region.id) ? <I.Unlock/> : <I.Lock/>}
+                      {revealed.has(region.id) ? 'Revealed' : 'Masked'} · {labels[region.label]}
+                    </button>)}
                 {!imageRegions.length && <span className="empty">No image regions yet.</span>}
               </div>
               <div className="audit-log agent-audit-log" aria-label="Redaction audit log">
-                {audit.slice(-40).reverse().map((entry, index) =>
+                {audit.entries.slice(-40).reverse().map((entry, index) =>
                   <div className="audit-entry" key={entry.time + entry.token + index}>
                     <time>{entry.time.slice(11, 19)}</time>
                     <span><strong>{entry.surface}</strong> · {entry.token}</span>
                   </div>)}
-                {!audit.length && <span className="empty">The audit log will list categories and tokens only.</span>}
+                {!audit.entries.length && <span className="empty">The audit log will list categories and tokens only.</span>}
               </div>
               <div className="drawer-actions">
                 <button type="button" className="ghost-btn" onClick={downloadAudit}><I.Download/>Download Audit JSON</button>
@@ -458,7 +415,8 @@ export function AgentGuardPage() {
           </section>
         </div>
 
-        <aside className="rail agent-rail" aria-label="Outbound payload">
+        <aside className="rail" aria-label="Policy and outbound payload">
+          <PolicyControls policy={policy} change={changePolicy}/>
           <section className="rail-card">
             <div className="rail-section">
               <div className="rail-title"><h2><I.FileJson/>Outbound payload</h2><span>sanitized only</span></div>
@@ -478,7 +436,7 @@ export function AgentGuardPage() {
                 placeholder="Gemini API key (memory only)" aria-label="Gemini API key"
                 onChange={event => setGeminiKey(event.target.value)}/>}
               <form onSubmit={testWithGemini}>
-                <button type="submit" className="broadcast-btn agent-test-btn" disabled={running}>
+                <button type="submit" className="agent-test-btn" disabled={running}>
                   <I.Send/>{running ? 'Testing…' : airplane ? 'Validate Payload Locally' : 'Test Payload with Gemini'}
                 </button>
               </form>
@@ -490,7 +448,7 @@ export function AgentGuardPage() {
           </section>
         </aside>
       </div>
-      <p className="workspace-foot"><I.Shield/>Agent Guard never stores raw secrets or your API key. Screenshots and OCR stay on this device.</p>
+      <p className="workspace-foot"><I.Shield/>Screenshots, OCR text and policy edits stay on this device.</p>
     </main>
   </>
 }

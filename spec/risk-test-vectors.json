@@ -1,0 +1,584 @@
+{
+  "version": 1,
+  "description": "Synthetic fixtures. Shallow-merge policyOverrides over defaultPolicy. Findings are ordered by text position. OCR boxes use normalized top-left coordinates in reading order; null category means no mask.",
+  "defaultPolicy": {
+    "version": 1,
+    "enabled": [
+      "api-key",
+      "jwt",
+      "env",
+      "entropy",
+      "discord-token",
+      "credit-card",
+      "aadhaar",
+      "pan",
+      "upi",
+      "email",
+      "ipv4",
+      "ipv6",
+      "otp",
+      "phone",
+      "call-banner",
+      "name",
+      "id-number",
+      "dob",
+      "expiry-date",
+      "address",
+      "discord"
+    ],
+    "blurFaces": true,
+    "maskStyle": "blur",
+    "allowlist": [
+      "localhost",
+      "127.0.0.1"
+    ]
+  },
+  "cases": [
+    {
+      "id": "card-luhn-valid",
+      "text": "Card 4111 1111 1111 1111",
+      "findings": [
+        {
+          "category": "credit-card",
+          "value": "4111 1111 1111 1111"
+        }
+      ],
+      "sanitizedText": "Card [REDACTED_CARD]"
+    },
+    {
+      "id": "card-luhn-invalid",
+      "text": "Card 4111 1111 1111 1112",
+      "findings": [],
+      "sanitizedText": "Card 4111 1111 1111 1112"
+    },
+    {
+      "id": "card-repeated-digits",
+      "text": "Card 0000 0000 0000 0000",
+      "findings": [],
+      "sanitizedText": "Card 0000 0000 0000 0000"
+    },
+    {
+      "id": "aadhaar-verhoeff-valid",
+      "text": "UID 2345 6789 0124",
+      "findings": [
+        {
+          "category": "aadhaar",
+          "value": "2345 6789 0124"
+        }
+      ],
+      "sanitizedText": "UID [REDACTED_AADHAAR]"
+    },
+    {
+      "id": "aadhaar-verhoeff-valid-compact",
+      "text": "UID 234567890124",
+      "findings": [
+        {
+          "category": "aadhaar",
+          "value": "234567890124"
+        }
+      ],
+      "sanitizedText": "UID [REDACTED_AADHAAR]"
+    },
+    {
+      "id": "aadhaar-verhoeff-invalid",
+      "text": "UID 2345 6789 0123",
+      "findings": [],
+      "sanitizedText": "UID 2345 6789 0123"
+    },
+    {
+      "id": "pan",
+      "text": "PAN ABCDE1234F",
+      "findings": [
+        {
+          "category": "pan",
+          "value": "ABCDE1234F"
+        }
+      ],
+      "sanitizedText": "PAN [REDACTED_PAN]"
+    },
+    {
+      "id": "upi",
+      "text": "Pay tester.42@okbank",
+      "findings": [
+        {
+          "category": "upi",
+          "value": "tester.42@okbank"
+        }
+      ],
+      "sanitizedText": "Pay [REDACTED_UPI]"
+    },
+    {
+      "id": "prefixed-key-sk",
+      "text": "Key sk-fictionalA1b2c3",
+      "findings": [
+        {
+          "category": "api-key",
+          "value": "sk-fictionalA1b2c3"
+        }
+      ],
+      "sanitizedText": "Key [REDACTED_API_KEY]"
+    },
+    {
+      "id": "prefixed-key-aiza",
+      "text": "Key AIzaFictionalA1b2c3",
+      "findings": [
+        {
+          "category": "api-key",
+          "value": "AIzaFictionalA1b2c3"
+        }
+      ],
+      "sanitizedText": "Key [REDACTED_API_KEY]"
+    },
+    {
+      "id": "prefixed-key-ghp",
+      "text": "Key ghp_fictionalA1b2c3",
+      "findings": [
+        {
+          "category": "api-key",
+          "value": "ghp_fictionalA1b2c3"
+        }
+      ],
+      "sanitizedText": "Key [REDACTED_API_KEY]"
+    },
+    {
+      "id": "prefixed-key-aws",
+      "text": "Key AKIA0000000000000000",
+      "findings": [
+        {
+          "category": "api-key",
+          "value": "AKIA0000000000000000"
+        }
+      ],
+      "sanitizedText": "Key [REDACTED_API_KEY]"
+    },
+    {
+      "id": "jwt",
+      "text": "Bearer eyJfixture.eyJpayload.signature",
+      "findings": [
+        {
+          "category": "jwt",
+          "value": "eyJfixture.eyJpayload.signature"
+        }
+      ],
+      "sanitizedText": "Bearer [REDACTED_JWT]"
+    },
+    {
+      "id": "dotenv-double-quoted",
+      "text": "DB_PASSWORD=\"fictional only\"",
+      "findings": [
+        {
+          "category": "env",
+          "value": "fictional only"
+        }
+      ],
+      "sanitizedText": "DB_PASSWORD=\"[REDACTED_ENV_SECRET]\""
+    },
+    {
+      "id": "dotenv-single-quoted",
+      "text": "APP_SECRET='fictional only # inside quotes'",
+      "findings": [
+        {
+          "category": "env",
+          "value": "fictional only # inside quotes"
+        }
+      ],
+      "sanitizedText": "APP_SECRET='[REDACTED_ENV_SECRET]'"
+    },
+    {
+      "id": "dotenv-unquoted",
+      "text": "API_KEY=fixture-only # public note",
+      "findings": [
+        {
+          "category": "env",
+          "value": "fixture-only"
+        }
+      ],
+      "sanitizedText": "API_KEY=[REDACTED_ENV_SECRET] # public note"
+    },
+    {
+      "id": "dotenv-prefixed-key",
+      "text": "API_KEY=sk-fictionalA1b2c3",
+      "findings": [
+        {
+          "category": "api-key",
+          "value": "sk-fictionalA1b2c3"
+        }
+      ],
+      "sanitizedText": "API_KEY=[REDACTED_API_KEY]"
+    },
+    {
+      "id": "ipv4",
+      "text": "Host 198.51.100.27",
+      "findings": [
+        {
+          "category": "ipv4",
+          "value": "198.51.100.27"
+        }
+      ],
+      "sanitizedText": "Host [REDACTED_IPV4]"
+    },
+    {
+      "id": "ipv4-out-of-range",
+      "text": "Host 300.51.100.27",
+      "findings": [],
+      "sanitizedText": "Host 300.51.100.27"
+    },
+    {
+      "id": "ipv6",
+      "text": "Host [2001:db8::12]",
+      "findings": [
+        {
+          "category": "ipv6",
+          "value": "2001:db8::12"
+        }
+      ],
+      "sanitizedText": "Host [[REDACTED_IPV6]]"
+    },
+    {
+      "id": "ipv6-loopback",
+      "text": "Host ::1",
+      "findings": [
+        {
+          "category": "ipv6",
+          "value": "::1"
+        }
+      ],
+      "sanitizedText": "Host [REDACTED_IPV6]"
+    },
+    {
+      "id": "email-before-upi",
+      "text": "Mail lab@example.test",
+      "findings": [
+        {
+          "category": "email",
+          "value": "lab@example.test"
+        }
+      ],
+      "sanitizedText": "Mail [REDACTED_EMAIL]"
+    },
+    {
+      "id": "otp-with-leading-zero",
+      "text": "Verification code: 004216",
+      "findings": [
+        {
+          "category": "otp",
+          "value": "004216"
+        }
+      ],
+      "sanitizedText": "Verification code: [REDACTED_OTP]"
+    },
+    {
+      "id": "otp-context-after-code",
+      "text": "004216 is your OTP",
+      "findings": [
+        {
+          "category": "otp",
+          "value": "004216"
+        }
+      ],
+      "sanitizedText": "[REDACTED_OTP] is your OTP"
+    },
+    {
+      "id": "otp-length-negative",
+      "text": "OTP 0042169",
+      "findings": [],
+      "sanitizedText": "OTP 0042169"
+    },
+    {
+      "id": "phone",
+      "text": "Call +91 98765 43210",
+      "findings": [
+        {
+          "category": "phone",
+          "value": "+91 98765 43210"
+        }
+      ],
+      "sanitizedText": "Call [REDACTED_PHONE]"
+    },
+    {
+      "id": "entropy-accepted",
+      "text": "Value a1B2c3D4e5F6g7H8",
+      "findings": [
+        {
+          "category": "entropy",
+          "value": "a1B2c3D4e5F6g7H8"
+        }
+      ],
+      "sanitizedText": "Value [REDACTED_HIGH_ENTROPY]"
+    },
+    {
+      "id": "entropy-rejected",
+      "text": "Value aaaaaaaaaaaaaaaaaa",
+      "findings": [],
+      "sanitizedText": "Value aaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "adjacent-inline-fields",
+      "text": "Student Name: Robin Vale  Reg No: QA-42",
+      "findings": [
+        {
+          "category": "name",
+          "value": "Robin Vale"
+        },
+        {
+          "category": "id-number",
+          "value": "QA-42"
+        }
+      ],
+      "sanitizedText": "Student Name: [REDACTED_NAME]  Reg No: [REDACTED_ID_NUMBER]"
+    },
+    {
+      "id": "adjacent-right-ocr",
+      "text": "Student Name: Robin Vale",
+      "findings": [
+        {
+          "category": "name",
+          "value": "Robin Vale"
+        }
+      ],
+      "sanitizedText": "Student Name: [REDACTED_NAME]",
+      "ocr": {
+        "width": 1000,
+        "height": 750,
+        "boxes": [
+          {
+            "text": "Student Name:",
+            "x": 0.1,
+            "y": 0.1,
+            "w": 0.18,
+            "h": 0.04,
+            "category": null
+          },
+          {
+            "text": "Robin Vale",
+            "x": 0.3,
+            "y": 0.1,
+            "w": 0.2,
+            "h": 0.04,
+            "category": "name"
+          },
+          {
+            "text": "Classroom",
+            "x": 0.81,
+            "y": 0.1,
+            "w": 0.14,
+            "h": 0.04,
+            "category": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "adjacent-below-ocr",
+      "text": "Registration Number:\r\nQA-42",
+      "findings": [
+        {
+          "category": "id-number",
+          "value": "QA-42"
+        }
+      ],
+      "sanitizedText": "Registration Number:\r\n[REDACTED_ID_NUMBER]",
+      "ocr": {
+        "width": 1000,
+        "height": 750,
+        "boxes": [
+          {
+            "text": "Registration Number:",
+            "x": 0.1,
+            "y": 0.22,
+            "w": 0.24,
+            "h": 0.04,
+            "category": null
+          },
+          {
+            "text": "QA-42",
+            "x": 0.1,
+            "y": 0.28,
+            "w": 0.1,
+            "h": 0.04,
+            "category": "id-number"
+          }
+        ]
+      }
+    },
+    {
+      "id": "adjacent-ocr-allowlist",
+      "text": "Student Name: Robin Vale",
+      "policyOverrides": {
+        "allowlist": [
+          "robin vale"
+        ]
+      },
+      "findings": [],
+      "sanitizedText": "Student Name: Robin Vale",
+      "ocr": {
+        "width": 1000,
+        "height": 750,
+        "boxes": [
+          {
+            "text": "Student Name:",
+            "x": 0.1,
+            "y": 0.1,
+            "w": 0.18,
+            "h": 0.04,
+            "category": null
+          },
+          {
+            "text": "Robin Vale",
+            "x": 0.3,
+            "y": 0.1,
+            "w": 0.2,
+            "h": 0.04,
+            "category": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "address-continuation",
+      "text": "Address: 84 Paper Lane\nNorth Ward 123456\nDOB: 12 Mar 2001",
+      "findings": [
+        {
+          "category": "address",
+          "value": "84 Paper Lane\nNorth Ward 123456"
+        },
+        {
+          "category": "dob",
+          "value": "12 Mar 2001"
+        }
+      ],
+      "sanitizedText": "Address: [REDACTED_ADDRESS]\nDOB: [REDACTED_DOB]"
+    },
+    {
+      "id": "empty-field",
+      "text": "Name:\nAddress: 84 Paper Lane",
+      "findings": [
+        {
+          "category": "address",
+          "value": "84 Paper Lane"
+        }
+      ],
+      "sanitizedText": "Name:\nAddress: [REDACTED_ADDRESS]"
+    },
+    {
+      "id": "default-loopback-allowlist",
+      "text": "Open localhost or 127.0.0.1",
+      "findings": [],
+      "sanitizedText": "Open localhost or 127.0.0.1"
+    },
+    {
+      "id": "customized-loopback-allowlist",
+      "text": "Open localhost or 127.0.0.1",
+      "policyOverrides": {
+        "allowlist": []
+      },
+      "findings": [
+        {
+          "category": "ipv4",
+          "value": "127.0.0.1"
+        }
+      ],
+      "sanitizedText": "Open localhost or [REDACTED_IPV4]"
+    },
+    {
+      "id": "allowlist-wins",
+      "text": "lab@example.test and INTERNAL-42",
+      "policyOverrides": {
+        "allowlist": [
+          "LAB@EXAMPLE.TEST"
+        ],
+        "allowlistRegex": [
+          "\\binternal-\\d+\\b"
+        ],
+        "blocklist": [
+          "internal-42"
+        ]
+      },
+      "findings": [],
+      "sanitizedText": "lab@example.test and INTERNAL-42"
+    },
+    {
+      "id": "blocklist-keyword-and-regex",
+      "text": "Rare.Name and PRIVATE-42",
+      "policyOverrides": {
+        "blocklist": [
+          "rare.name"
+        ],
+        "blocklistRegex": [
+          "\\bprivate-\\d+\\b"
+        ]
+      },
+      "findings": [
+        {
+          "category": "custom",
+          "value": "Rare.Name"
+        },
+        {
+          "category": "custom",
+          "value": "PRIVATE-42"
+        }
+      ],
+      "sanitizedText": "[REDACTED_CUSTOM] and [REDACTED_CUSTOM]"
+    },
+    {
+      "id": "blocklist-literal-dot",
+      "text": "Public RareXName",
+      "policyOverrides": {
+        "blocklist": [
+          "rare.name"
+        ]
+      },
+      "findings": [],
+      "sanitizedText": "Public RareXName"
+    },
+    {
+      "id": "category-disabled",
+      "text": "Mail lab@example.test",
+      "policyOverrides": {
+        "enabled": []
+      },
+      "findings": [],
+      "sanitizedText": "Mail lab@example.test"
+    },
+    {
+      "id": "irrelevant-public-text",
+      "text": "Score 88 - 91, elapsed 04:32, order 12345",
+      "findings": [],
+      "sanitizedText": "Score 88 - 91, elapsed 04:32, order 12345"
+    },
+    {
+      "id": "date-is-not-an-otp",
+      "text": "Build code 2024-09-01",
+      "findings": [],
+      "sanitizedText": "Build code 2024-09-01"
+    },
+    {
+      "id": "public-dotenv-config",
+      "text": "FEATURE_FLAG=true",
+      "findings": [],
+      "sanitizedText": "FEATURE_FLAG=true"
+    },
+    {
+      "id": "assignment-entropy-value",
+      "text": "CONFIG=a1B2c3D4e5F6g7H8",
+      "findings": [
+        {
+          "category": "entropy",
+          "value": "a1B2c3D4e5F6g7H8"
+        }
+      ],
+      "sanitizedText": "CONFIG=[REDACTED_HIGH_ENTROPY]"
+    },
+    {
+      "id": "dotenv-entire-value-over-nested-key",
+      "text": "DB_PASSWORD=\"note sk-fictionalA1b2c3 more words\"",
+      "findings": [
+        {
+          "category": "env",
+          "value": "note sk-fictionalA1b2c3 more words"
+        }
+      ],
+      "sanitizedText": "DB_PASSWORD=\"[REDACTED_ENV_SECRET]\""
+    }
+  ]
+}

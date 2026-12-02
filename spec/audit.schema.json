@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "XCrypt redaction audit log v1",
+  "description": "Value-free redaction events. OCR text, matched values, source filenames, user rules, and arbitrary fields are forbidden.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "entries"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time",
+        "action",
+        "category",
+        "token",
+        "surface"
+      ],
+      "properties": {
+        "time": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+        },
+        "action": {
+          "const": "redacted"
+        },
+        "category": {
+          "enum": [
+            "aadhaar",
+            "pan",
+            "upi",
+            "otp",
+            "ipv4",
+            "ipv6",
+            "email",
+            "discord",
+            "discord-token",
+            "jwt",
+            "api-key",
+            "env",
+            "entropy",
+            "phone",
+            "dob",
+            "expiry-date",
+            "name",
+            "id-number",
+            "address",
+            "credit-card",
+            "call-banner",
+            "face",
+            "custom",
+            "unreadable"
+          ]
+        },
+        "token": {
+          "enum": [
+            "[REDACTED_AADHAAR]",
+            "[REDACTED_PAN]",
+            "[REDACTED_UPI]",
+            "[REDACTED_OTP]",
+            "[REDACTED_IPV4]",
+            "[REDACTED_IPV6]",
+            "[REDACTED_EMAIL]",
+            "[REDACTED_DISCORD]",
+            "[REDACTED_DISCORD_TOKEN]",
+            "[REDACTED_JWT]",
+            "[REDACTED_API_KEY]",
+            "[REDACTED_ENV_SECRET]",
+            "[REDACTED_HIGH_ENTROPY]",
+            "[REDACTED_PHONE]",
+            "[REDACTED_DOB]",
+            "[REDACTED_EXPIRY_DATE]",
+            "[REDACTED_NAME]",
+            "[REDACTED_ID_NUMBER]",
+            "[REDACTED_ADDRESS]",
+            "[REDACTED_CARD]",
+            "[REDACTED_CALL_BANNER]",
+            "[REDACTED_FACE]",
+            "[REDACTED_CUSTOM]",
+            "[REDACTED_UNREADABLE]"
+          ]
+        },
+        "surface": {
+          "enum": [
+            "text",
+            "image"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "category": {
+              "const": "aadhaar"
+            },
+            "token": {
+              "const": "[REDACTED_AADHAAR]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "pan"
+            },
+            "token": {
+              "const": "[REDACTED_PAN]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "upi"
+            },
+            "token": {
+              "const": "[REDACTED_UPI]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "otp"
+            },
+            "token": {
+              "const": "[REDACTED_OTP]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "ipv4"
+            },
+            "token": {
+              "const": "[REDACTED_IPV4]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "ipv6"
+            },
+            "token": {
+              "const": "[REDACTED_IPV6]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "email"
+            },
+            "token": {
+              "const": "[REDACTED_EMAIL]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "discord"
+            },
+            "token": {
+              "const": "[REDACTED_DISCORD]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "discord-token"
+            },
+            "token": {
+              "const": "[REDACTED_DISCORD_TOKEN]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "jwt"
+            },
+            "token": {
+              "const": "[REDACTED_JWT]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "api-key"
+            },
+            "token": {
+              "const": "[REDACTED_API_KEY]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "env"
+            },
+            "token": {
+              "const": "[REDACTED_ENV_SECRET]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "entropy"
+            },
+            "token": {
+              "const": "[REDACTED_HIGH_ENTROPY]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "phone"
+            },
+            "token": {
+              "const": "[REDACTED_PHONE]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "dob"
+            },
+            "token": {
+              "const": "[REDACTED_DOB]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "expiry-date"
+            },
+            "token": {
+              "const": "[REDACTED_EXPIRY_DATE]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "name"
+            },
+            "token": {
+              "const": "[REDACTED_NAME]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "id-number"
+            },
+            "token": {
+              "const": "[REDACTED_ID_NUMBER]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "address"
+            },
+            "token": {
+              "const": "[REDACTED_ADDRESS]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "credit-card"
+            },
+            "token": {
+              "const": "[REDACTED_CARD]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "call-banner"
+            },
+            "token": {
+              "const": "[REDACTED_CALL_BANNER]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "face"
+            },
+            "token": {
+              "const": "[REDACTED_FACE]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "custom"
+            },
+            "token": {
+              "const": "[REDACTED_CUSTOM]"
+            }
+          }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "unreadable"
+            },
+            "token": {
+              "const": "[REDACTED_UNREADABLE]"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

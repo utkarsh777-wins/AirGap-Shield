@@ -1,23 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { AgentGuardPage } from './AgentGuardPage'
-import { BroadcastOutputPage } from './BroadcastOutputPage'
 
-it('renders the Agent Guard input, sanitized output and payload inspector', () => {
+it('renders the XCrypt Agent inputs, default policy and sanitized output', () => {
   const shell = renderToStaticMarkup(<AgentGuardPage/>)
-  const text = shell.replace(/<[^>]+>/g, ' ')
-  expect(text).toContain('Agent Guard')
+  const text = shell.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  expect(text).toContain('XCrypt Agent')
   expect(text).toContain('Load Test Case')
   expect(text).toContain('Sanitized output')
   expect(text).toContain('Outbound payload')
-  expect(text).toContain('Validate Payload Locally')
   expect(text).toContain('Ctrl+V')
-  expect(shell).toContain('&quot;face&quot;')
-  expect(shell).toContain('Vision unavailable')
-})
-
-it('renders a clean borderless output stage', () => {
-  const shell = renderToStaticMarkup(<BroadcastOutputPage/>)
-  expect(shell).toContain('data-airgap-output')
-  expect(shell).toContain('Waiting for Live Studio output')
+  expect(text).toContain('Ready to scan')
+  expect(text).toContain('Blocklist')
+  expect(text).toContain('Allowlist')
+  expect(shell).toMatch(/<input type="checkbox" checked=""\/>Blur faces/)
+  expect(text).not.toMatch(/Live Studio|Content Studio|Gaming|Broadcast Output/)
 })
