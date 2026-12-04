@@ -21,6 +21,7 @@
   },
   "include": [
     "src",
+    "extension",
     "vite.config.ts"
   ]
 }

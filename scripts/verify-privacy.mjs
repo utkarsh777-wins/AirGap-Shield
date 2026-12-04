@@ -37,6 +37,9 @@ async function regionAppears(page, category) {
 }
 
 async function verifyPolicy(page) {
+  const mode = page.getByLabel('Redaction mode')
+  assert.equal(await mode.inputValue(), 'ghost')
+  await mode.selectOption('strip')
   const rawText = page.getByLabel('Raw DOM / page text')
   const output = page.locator('.agent-redacted-text')
   await rawText.fill('lab@example.test on 127.0.0.1')
@@ -56,8 +59,11 @@ async function verifyPolicy(page) {
   const policy = JSON.parse(await download(page, 'Export policy'))
   assert.equal(policy.version, 1)
   assert.equal(policy.blurFaces, true)
+  assert.equal(policy.redactionMode, 'strip')
   assert.equal(policy.enabled.includes('email'), false)
   await page.getByRole('button', { name: 'Reset policy' }).click()
+  assert.equal(await mode.inputValue(), 'ghost')
+  await mode.selectOption('strip')
   assert.equal(await output.innerText(), '[REDACTED_EMAIL] on 127.0.0.1')
   await page.getByLabel('Import policy JSON').setInputFiles({
     name: 'policy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...policy, maskStyle: 'solid' })),
@@ -66,6 +72,56 @@ async function verifyPolicy(page) {
   assert.equal(await output.innerText(), 'lab@example.test on [REDACTED_IPV4]')
   assert.equal(await page.getByRole('button', { name: 'Solid', exact: true }).getAttribute('aria-pressed'), 'true')
   await page.getByRole('button', { name: 'Reset policy' }).click()
+}
+
+async function verifyGhostFlow(page) {
+  const mode = page.getByLabel('Redaction mode')
+  const source = 'https://checkout.example.test'
+  const secret = 'ghost-fixture@example.test'
+  const raw = page.getByLabel('Raw DOM / page text')
+  const output = page.locator('.agent-redacted-text')
+  const action = page.getByLabel('Agent action payload')
+  const target = page.getByLabel('Target URL or origin')
+  const evaluate = page.getByRole('button', { name: 'Evaluate action' })
+  await mode.selectOption('ghost')
+  await page.getByLabel('Page text source origin').fill(source)
+  await page.getByRole('button', { name: 'Set source origin' }).click()
+  await raw.fill(secret + ' / ' + secret)
+  await page.waitForFunction(() => document.querySelector('.agent-redacted-text')?.textContent.startsWith('XCRYPT_EMAIL_'))
+  const handle = (await output.innerText()).split(' / ')[0]
+  assert.match(handle, /^XCRYPT_EMAIL_[0-9a-f]{8}$/)
+  assert.equal(await output.innerText(), handle + ' / ' + handle)
+  await page.locator('.ghost-vault summary').click()
+  await page.getByRole('button', { name: 'Revoke ' + handle }).waitFor()
+
+  await action.fill(handle)
+  await target.fill('https://evil-exfil.test/')
+  await evaluate.click()
+  await page.getByText('Release blocked.', { exact: false }).waitFor()
+  await target.fill(source + '/form')
+  await evaluate.click()
+  await page.getByText('Action paused for approval.').waitFor()
+  await page.getByRole('button', { name: 'Deny (Send Decoy)' }).click()
+  await page.getByText('Denied. The action retains its decoy handles.').waitFor()
+  await evaluate.click()
+  await page.getByRole('button', { name: 'Pin Origin for Session' }).click()
+  await page.getByText('Release simulated for 1 handle. No request sent.').waitFor()
+  await evaluate.click()
+  assert.equal(await page.getByRole('button', { name: 'Approve Once' }).count(), 0)
+  assert.doesNotMatch(await page.locator('.ghost-vault').innerText(), /ghost-fixture@/)
+  assert.doesNotMatch(await page.getByLabel('Redaction audit log').innerText(), /ghost-fixture@/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Ghost controls overflow')
+
+  const audit = JSON.parse(await download(page, 'Download Audit JSON'))
+  assert.ok(validateAudit(audit), JSON.stringify(validateAudit.errors))
+  for (const kind of ['pending_approval', 'approved', 'denied', 'released', 'blocked_exfiltration']) {
+    assert.ok(audit.entries.some(entry => entry.action === kind))
+  }
+  assert.ok(!JSON.stringify(audit).includes(secret) && !JSON.stringify(audit).includes(handle))
+  await page.getByRole('button', { name: 'Revoke ' + handle }).click()
+  await evaluate.click()
+  await page.getByText('Release blocked.', { exact: false }).waitFor()
+  await mode.selectOption('strip')
 }
 
 async function verifyOfflineScan(context, page, width) {
@@ -85,6 +141,7 @@ async function verifyOfflineScan(context, page, width) {
   assert.equal(response.fromServiceWorker(), true)
   assert.equal(await page.evaluate(() => navigator.onLine), false)
   assert.equal(await page.evaluate(() => crossOriginIsolated), true)
+  await verifyGhostFlow(page)
 
   const raw = page.getByLabel('Raw DOM / page text')
   const output = page.locator('.agent-redacted-text')
@@ -182,7 +239,7 @@ for (const channel of channels) {
         await verifyOfflineScan(context, page, width)
         assert.deepEqual(faults, [], 'Unexpected browser errors or failed requests')
         assert.deepEqual(external, [], 'External requests')
-        console.log(channel + ' ' + width + 'px: root and alias, policy, cached OCR/BlazeFace, opaque PNG, schema-valid audit, no errors or external HTTP requests')
+        console.log(channel + ' ' + width + 'px: root and alias, policy, offline ghost actions, cached OCR/BlazeFace, opaque PNG, schema-valid audit, no errors or external HTTP requests')
       } finally {
         await context.close()
       }

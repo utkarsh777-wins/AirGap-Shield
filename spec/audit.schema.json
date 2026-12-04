@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "XCrypt redaction audit log v1",
-  "description": "Value-free redaction events. OCR text, matched values, source filenames, user rules, and arbitrary fields are forbidden.",
+  "description": "Value-free redaction and action events. OCR text, matched values, action payloads, origins, handle IDs, filenames, user rules and arbitrary fields are forbidden.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -37,7 +37,14 @@
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
         },
         "action": {
-          "const": "redacted"
+          "enum": [
+            "redacted",
+            "blocked_exfiltration",
+            "pending_approval",
+            "approved",
+            "denied",
+            "released"
+          ]
         },
         "category": {
           "enum": [
@@ -64,7 +71,8 @@
             "call-banner",
             "face",
             "custom",
-            "unreadable"
+            "unreadable",
+            "private-key"
           ]
         },
         "token": {
@@ -92,13 +100,15 @@
             "[REDACTED_CALL_BANNER]",
             "[REDACTED_FACE]",
             "[REDACTED_CUSTOM]",
-            "[REDACTED_UNREADABLE]"
+            "[REDACTED_UNREADABLE]",
+            "[REDACTED_PRIVATE_KEY]"
           ]
         },
         "surface": {
           "enum": [
             "text",
-            "image"
+            "image",
+            "action"
           ]
         }
       },
@@ -342,8 +352,42 @@
               "const": "[REDACTED_UNREADABLE]"
             }
           }
+        },
+        {
+          "properties": {
+            "category": {
+              "const": "private-key"
+            },
+            "token": {
+              "const": "[REDACTED_PRIVATE_KEY]"
+            }
+          }
         }
-      ]
+      ],
+      "if": {
+        "properties": {
+          "action": {
+            "const": "redacted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "surface": {
+            "enum": [
+              "text",
+              "image"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "surface": {
+            "const": "action"
+          }
+        }
+      }
     }
   }
 }

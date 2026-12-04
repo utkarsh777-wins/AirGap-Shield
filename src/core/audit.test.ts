@@ -2,7 +2,7 @@ import Ajv2020 from 'ajv/dist/2020'
 import { expect, it } from 'vitest'
 import auditSchema from '../../spec/audit.schema.json'
 import policySchema from '../../spec/policy.schema.json'
-import { auditEntry, auditLog, redactionToken, tokenNames, type RedactionCategory } from './audit'
+import { actionAuditEntry, auditEntry, auditLog, redactionToken, tokenNames, type RedactionCategory } from './audit'
 import { defaultAgentPolicy, kinds, maskStyles, parseAgentPolicy } from './policy'
 
 const ajv = new Ajv2020({ validateFormats: false })
@@ -35,4 +35,14 @@ it.each([
 ])('rejects audit entries with unsafe or inconsistent fields %o', fields => {
   const entry = auditEntry('email', 'text', time)
   expect(validateAudit({ version: 1, entries: [{ ...entry, ...fields }] })).toBe(false)
+})
+
+it('validates value-free action events and rejects action payloads and handle IDs', () => {
+  const entry = actionAuditEntry('credit-card', 'blocked_exfiltration', time)
+  const enriched = { ...entry, payload: 'fictional test value', targetOrigin: 'https://example.test', handle: 'XCRYPT_CREDIT_CARD_11111111' }
+  expect(auditLog([enriched]).entries).toEqual([entry])
+  expect(validateAudit(auditLog([entry]))).toBe(true)
+  expect(validateAudit({ version: 1, entries: [enriched] })).toBe(false)
+  expect(validateAudit({ version: 1, entries: [{ ...entry, token: enriched.handle }] })).toBe(false)
+  expect(validateAudit({ version: 1, entries: [{ ...entry, surface: 'text' }] })).toBe(false)
 })

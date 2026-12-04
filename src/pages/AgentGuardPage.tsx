@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent } from 'react'
-import { auditEntry, auditLog } from '../core/audit'
+import { auditEntry, auditLog, type ActionAuditEntry } from '../core/audit'
+import { Detokenizer } from '../core/detokenizer'
+import { GhostVault, webOrigin } from '../core/ghostVault'
 import type { ImageRegion } from '../core/imageRegion'
 import { defaultAgentPolicy, type AgentPolicy } from '../core/policy'
 import { sanitizeTextPayload } from '../core/sanitizer'
 import { createSampleScreenshot } from '../core/sampleScreenshot'
 import { PolicyControls, downloadJson } from '../components/PolicyControls'
+import { AgentActions } from '../components/agent/AgentActions'
 import { RedactedImage } from '../components/agent/RedactedImage'
 import { scanImageBitmap } from '../components/agent/scanImage'
 import { paintMask } from '../components/masks'
@@ -28,6 +31,14 @@ function copyText(value: string) {
 export function AgentGuardPage() {
   const [policy, setPolicy] = useState<AgentPolicy>(defaultAgentPolicy)
   const [rawText, setRawText] = useState('')
+  const [sourceDraft, setSourceDraft] = useState('')
+  const [sourceOrigin, setSourceOrigin] = useState('')
+  const [{ vault, detokenizer }] = useState(() => {
+    const vault = new GhostVault()
+    return { vault, detokenizer: new Detokenizer(vault) }
+  })
+  const [sanitized, setSanitized] = useState(() => sanitizeTextPayload('', defaultAgentPolicy))
+  const [actionAudit, setActionAudit] = useState<ActionAuditEntry[]>([])
   const [image, setImage] = useState<LoadedImage | null>(null)
   const [analysis, setAnalysis] = useState<AnalyzedImage | null>(null)
   const [revealed, setRevealed] = useState<Set<string>>(new Set())
@@ -44,26 +55,27 @@ export function AgentGuardPage() {
   const exportRaster = useRef<HTMLCanvasElement | null>(null)
   const previewRaster = useRef<HTMLCanvasElement | null>(null)
 
-  const sanitized = useMemo(() => sanitizeTextPayload(rawText, policy), [rawText, policy])
   const imageRegions = analysis?.regions ?? []
   const audit = useMemo(() => auditLog([
     ...sanitized.auditEntries,
     ...(analysis?.regions.map(region => auditEntry(region.label, 'image', analysis.time)) ?? []),
-  ]), [sanitized.auditEntries, analysis])
+    ...actionAudit,
+  ]), [sanitized.auditEntries, analysis, actionAudit])
   const activeMasks = imageRegions.filter(region => !revealed.has(region.id)).length
 
   const payload = useMemo(() => ({
     schema: 'xcrypt.agent.payload.v1',
     generatedAt: new Date().toISOString(),
-    policy: { enabled: policy.enabled, blurFaces: policy.blurFaces },
+    policy: { enabled: policy.enabled, blurFaces: policy.blurFaces, redactionMode: policy.redactionMode ?? 'strip' },
     image: image ? {
       state: scanning ? 'pending' : analysis ? 'analyzed' : 'held',
       pixelsIncluded: false,
       detectedRegions: analysis?.regions.length ?? 0,
     } : null,
-    redactions: audit.entries.map(({ category, token, surface }) => ({ category, token, surface })),
+    redactions: audit.entries.filter(entry => entry.action === 'redacted')
+      .map(({ category, token, surface }) => ({ category, token, surface })),
     audit: audit.entries,
-  }), [policy.enabled, policy.blurFaces, image, analysis, scanning, audit])
+  }), [policy.enabled, policy.blurFaces, policy.redactionMode, image, analysis, scanning, audit])
 
   const payloadJson = useMemo(() => JSON.stringify(payload, null, 2), [payload])
 
@@ -76,9 +88,11 @@ export function AgentGuardPage() {
   useEffect(() => () => {
     scanSequence.current++
     scanController.current?.abort()
+    detokenizer.cancelPending()
+    vault.revokeAll()
     if (exportRaster.current) exportRaster.current.width = 0
     if (previewRaster.current) previewRaster.current.width = 0
-  }, [])
+  }, [detokenizer, vault])
 
   const scanSource = async (input: LoadedImage['input'], scanPolicy = policy) => {
     const sequence = ++scanSequence.current
@@ -137,9 +151,30 @@ export function AgentGuardPage() {
     }
   }
 
+  const updateText = (text: string, nextPolicy = policy, nextOrigin = sourceOrigin) => {
+    setRawText(text)
+    setSanitized(sanitizeTextPayload(text, nextPolicy, new Date(), { vault, sourceOrigin: nextOrigin || undefined }))
+  }
+
   const changePolicy = (next: AgentPolicy) => {
     setPolicy(next)
-    if (image) void scanSource(image.input, next)
+    updateText(rawText, next)
+    if (image && (policy.enabled !== next.enabled || policy.blurFaces !== next.blurFaces
+      || policy.confidenceThreshold !== next.confidenceThreshold || policy.entropyThreshold !== next.entropyThreshold
+      || policy.blocklist !== next.blocklist || policy.blocklistRegex !== next.blocklistRegex
+      || policy.allowlist !== next.allowlist || policy.allowlistRegex !== next.allowlistRegex)) void scanSource(image.input, next)
+  }
+
+  const bindSource = (event: FormEvent) => {
+    event.preventDefault()
+    const origin = webOrigin(sourceDraft.trim())
+    if (sourceDraft.trim() && !origin) {
+      setToast('Enter a valid HTTP or HTTPS source origin.')
+      return
+    }
+    setSourceOrigin(origin ?? '')
+    setSourceDraft(origin ?? '')
+    updateText(rawText, policy, origin ?? '')
   }
 
   const acceptFile = (file: File) => {
@@ -179,7 +214,10 @@ export function AgentGuardPage() {
   const loadSample = () => {
     const sample = createSampleScreenshot()
     setImage({ input: sample.canvas, name: 'sample-id-credentials.png' })
-    setRawText(sample.text)
+    const sampleOrigin = 'https://checkout.example.test'
+    updateText(sample.text, policy, sampleOrigin)
+    setSourceOrigin(sampleOrigin)
+    setSourceDraft(sampleOrigin)
     void scanSource(sample.canvas)
   }
 
@@ -267,7 +305,7 @@ export function AgentGuardPage() {
         model: 'gemini-2.5-flash',
         contents: payloadJson,
       })
-      setAgentResult(response.text || '(The model returned no text.)')
+      setAgentResult(detokenizer.scrubResponse(response.text || '(The model returned no text.)'))
       setToast('Gemini responded to the sanitized payload.')
     } catch {
       setAgentResult('Gemini request failed.')
@@ -332,10 +370,18 @@ export function AgentGuardPage() {
                 <label htmlFor="agent-raw-text">Raw DOM / page text</label>
                 <textarea id="agent-raw-text" value={rawText} spellCheck={false}
                   placeholder="Paste the page text your browser agent is about to send…"
-                  onChange={event => setRawText(event.target.value)}/>
+                  onChange={event => updateText(event.target.value)} autoComplete="off"/>
                 <div className="file-actions">
-                  <button type="button" onClick={() => setRawText('')}><I.Trash2/>Clear text</button>
+                  <button type="button" onClick={() => updateText('')}><I.Trash2/>Clear text</button>
                 </div>
+                {policy.redactionMode === 'ghost' && <form className="ghost-form" onSubmit={bindSource}>
+                  <label className="ghost-field">Page text source origin
+                    <input value={sourceDraft} onChange={event => setSourceDraft(event.target.value)}
+                      placeholder="https://checkout.example.test"/>
+                  </label>
+                  <div className="file-actions"><button type="submit">Set source origin</button></div>
+                  <p className="agent-note">{sourceOrigin ? 'Current source ' + sourceOrigin : 'Set a source origin to make new handles eligible for release.'}</p>
+                </form>}
               </div>
             </div>
           </section>
@@ -404,7 +450,7 @@ export function AgentGuardPage() {
                 {audit.entries.slice(-40).reverse().map((entry, index) =>
                   <div className="audit-entry" key={entry.time + entry.token + index}>
                     <time>{entry.time.slice(11, 19)}</time>
-                    <span><strong>{entry.surface}</strong> · {entry.token}</span>
+                    <span><strong>{entry.surface === 'action' ? entry.action.replaceAll('_', ' ') : entry.surface}</strong> · {entry.token}</span>
                   </div>)}
                 {!audit.entries.length && <span className="empty">The audit log will list categories and tokens only.</span>}
               </div>
@@ -413,6 +459,8 @@ export function AgentGuardPage() {
               </div>
             </div>
           </section>
+          <AgentActions vault={vault} detokenizer={detokenizer} detections={sanitized.detections}
+            onAudit={entries => { if (entries.length) setActionAudit(previous => [...previous, ...entries].slice(-1000)) }}/>
         </div>
 
         <aside className="rail" aria-label="Policy and outbound payload">

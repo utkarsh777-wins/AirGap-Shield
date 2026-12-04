@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>XCrypt Agent</title>
+    <link rel="stylesheet" href="./popup.css">
+    <script type="module" src="./popup.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1>XCrypt Agent</h1>
+      <button id="wipe" type="button">Wipe vault</button>
+    </header>
+    <button id="copy" type="button" class="primary">Copy Sanitized Page for Agent</button>
+    <p id="status" role="status">Reading tab state…</p>
+    <form id="fill">
+      <h2>Fill a captured field</h2>
+      <label>Field<select id="field" required></select></label>
+      <label>Ghost handle<input id="handle" spellcheck="false" autocomplete="off" required placeholder="XCRYPT_EMAIL_…" maxlength="64"></label>
+      <button id="evaluate" type="submit">Evaluate fill</button>
+    </form>
+    <section id="approval" hidden aria-labelledby="approval-title">
+      <h2 id="approval-title">Approve form fill</h2>
+      <p id="approval-target"></p>
+      <ul id="approval-handles"></ul>
+      <div class="decisions">
+        <button type="button" data-decision="approve_once" class="primary">Approve Once</button>
+        <button type="button" data-decision="pin_origin">Pin Origin for Session</button>
+        <button type="button" data-decision="deny">Deny (Send Decoy)</button>
+      </div>
+    </section>
+    <section>
+      <h2>Session audit counts</h2>
+      <dl id="counts"></dl>
+    </section>
+  </body>
+</html>

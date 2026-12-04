@@ -6,5 +6,5 @@ export const labels: Record<RedactionCategory, string> = {
   upi: 'UPI', email: 'Email', ipv4: 'IPv4', ipv6: 'IPv6', otp: 'OTP', phone: 'Phone',
   'call-banner': 'Call notification', name: 'Name', 'id-number': 'ID number', dob: 'Date of birth',
   'expiry-date': 'Expiry date', address: 'Address', discord: 'Discord identifier',
-  face: 'Face', custom: 'Custom rule', unreadable: 'Unreadable region',
+  face: 'Face', custom: 'Custom rule', unreadable: 'Unreadable region', 'private-key': 'Private key',
 }

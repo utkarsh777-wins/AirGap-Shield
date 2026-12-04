@@ -61,6 +61,8 @@ export function verhoeff(value: string): boolean {
 }
 
 const rules: Rule[] = [
+  { kind: 'private-key', pattern: /-----BEGIN (?<key>(?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]+?-----END \k<key>-----/g },
+  { kind: 'private-key', pattern: /\b[A-Z_]*PRIVATE_KEY[A-Z_0-9]*[ \t]*=[ \t]*(?:"(?<doubleQuoted>(?:\\.|[^"\\\r\n])*)"|'(?<singleQuoted>[^'\r\n]*)'|(?<value>[^\s"'#]+))/gi },
   { kind: 'credit-card', pattern: /(?<!\d[ -]?)(?:\d[ -]?){12,18}\d(?![ -]?\d)/g, accept: luhn },
   { kind: 'call-banner', pattern: /\b(?:incoming (?:phone |video |voice )?call|calling you|caller id)\b/gi },
   { kind: 'discord-token', pattern: /\b(?:mfa\.[\w-]{30,}|[\w-]{23,28}\.[\w-]{6}\.[\w-]{24,})\b/g },

@@ -39,7 +39,8 @@
           "dob",
           "expiry-date",
           "address",
-          "discord"
+          "discord",
+          "private-key"
         ]
       }
     },
@@ -84,6 +85,14 @@
       "maximum": 1,
       "default": 0,
       "description": "Image-only threshold. Observations below the cutoff are conservatively masked as unreadable."
+    },
+    "redactionMode": {
+      "enum": [
+        "strip",
+        "ghost"
+      ],
+      "default": "ghost",
+      "description": "Ghost mode uses an ephemeral vault for text. Legacy policies without this property and callers without a vault use strict strip tokens. Image exports always use opaque masks."
     }
   },
   "$defs": {

@@ -1,5 +1,15 @@
 # XCrypt Agent development log
 
+## Phase 2A · Ghost handles and extension
+
+Text sanitization now supports Ghost Handles and Strict Strip. The web app keeps a session vault and shows handle metadata through the Active Session Vault drawer. The Agent Action Sandbox tests an outbound payload against the capture origin, freezes eligible actions that need approval and reports the release decision. Screenshot OCR still returns mask geometry and classifications, and image exports use opaque masks.
+
+The detokenizer checks the entire batch before consuming a lease. First use at an eligible origin requires approval. A session pin is scoped to the handles in that action, and high-risk categories continue to prompt. Approvals expire after at most 60 seconds and are consumed once. An exhausted handle stays in the echo scrubber until expiry or explicit revocation. The shared vectors exercise release and block decisions, forged handles and echo scrubbing. Audit exports include action events using the same fixed tokens as redaction events.
+
+The MV3 extension injects a content script on demand through active-tab permission. Its background worker sanitizes the rendered-text and form snapshot and owns vault leases and approval state. A confirmed fill is addressed to the captured top-level document and field, and the content script rechecks the origin and form destination before writing. Navigation and worker suspension end the extension session. The extension has its own Vite build and ships no inference assets.
+
+TypeScript, 175 Vitest tests across nine files, the PWA build and the extension build passed. Workbox precaches 23 entries totaling 49,281.06 KiB (48.13 MiB). Headless Chrome and Edge passed at 1440 and 390 px with zero console errors and horizontal overflow. The offline checks exercised ghost approval and revocation, real PaddleOCR and BlazeFace masks, and schema-valid audit exports free of raw fixture values. An unpacked Chromium smoke test verified the extension's snapshot payload, approval freeze, denied decoy fill and approved local fill.
+
 ## Agent-only split · 2026-12-03
 
 `/` now opens XCrypt Agent and `/agent` serves the same workspace. The streaming routes, capture loop, broadcast buffer and benchmark were removed. Their development history and reproduction commands below refer to the archived unified build at `v0.2-unified-baseline` and `archive/web-live-studio`.

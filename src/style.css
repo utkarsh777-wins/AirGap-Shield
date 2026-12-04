@@ -81,6 +81,32 @@ code, time, .mono { font-family: var(--mono); }
 .agent-test-btn:hover { filter: brightness(1.07); }
 
 .agent-test-btn svg { width: 15px; height: 15px; }
+.ghost-form { display: grid; gap: 9px; margin-top: 8px; }
+.ghost-field { display: grid; gap: 5px; min-width: 0; color: #aeb7c2; font-size: 12px; font-weight: 600; }
+.ghost-field input, .ghost-field select, .ghost-field textarea {
+  min-width: 0; width: 100%; padding: 7px 9px; border: 1px solid var(--line);
+  border-radius: 6px; background: #0c1015; color: var(--text);
+}
+.ghost-field textarea { min-height: 80px; resize: vertical; }
+.ghost-form .file-actions { margin-top: 0; }
+.ghost-vault summary {
+  padding: 12px 14px; cursor: pointer; font-size: 13px; font-weight: 600;
+}
+.ghost-vault summary span { margin-left: 8px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.vault-list { display: grid; gap: 6px; max-height: 250px; overflow: auto; }
+.vault-list li {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between;
+  padding: 7px 9px; background: #0c1015; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere;
+}
+.vault-list li div { display: grid; gap: 3px; min-width: 0; }
+.vault-list code { color: var(--gold); font-size: 11px; }
+.vault-list span { color: var(--muted); font-size: 11px; }
+.vault-list button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; }
+.ghost-approval {
+  display: grid; gap: 8px; margin-top: 10px; padding: 10px;
+  background: #18140f; border: 1px solid #493823; border-radius: 6px; overflow-wrap: anywhere;
+}
+.ghost-approval strong { font-size: 12px; }
 
 /* ── Workspace shell ──────────────────────────────────────────────────── */
 .workspace {

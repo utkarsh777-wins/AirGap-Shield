@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "106",
+  "name": "XCrypt Agent",
+  "description": "Copy a locally sanitized page snapshot and approve origin-bound form fills.",
+  "version": "0.1.0",
+  "permissions": ["activeTab", "scripting", "clipboardWrite"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "XCrypt Agent" }
+}

@@ -3,11 +3,13 @@ import schema from '../../spec/policy.schema.json'
 export const kinds = [
   'api-key', 'jwt', 'env', 'entropy', 'discord-token', 'credit-card',
   'aadhaar', 'pan', 'upi', 'email', 'ipv4', 'ipv6', 'otp', 'phone',
-  'call-banner', 'name', 'id-number', 'dob', 'expiry-date', 'address', 'discord',
+  'call-banner', 'name', 'id-number', 'dob', 'expiry-date', 'address', 'discord', 'private-key',
 ] as const
 export type RiskKind = typeof kinds[number]
 export const maskStyles = ['blur', 'pixelate', 'solid'] as const
 export type MaskStyle = typeof maskStyles[number]
+export const redactionModes = ['strip', 'ghost'] as const
+export type RedactionMode = typeof redactionModes[number]
 export const ruleLists = ['blocklist', 'blocklistRegex', 'allowlist', 'allowlistRegex'] as const
 export type RuleList = typeof ruleLists[number]
 
@@ -16,6 +18,7 @@ export interface AgentPolicy extends Partial<Record<RuleList, readonly string[]>
   enabled: readonly RiskKind[]
   blurFaces: boolean
   maskStyle: MaskStyle
+  redactionMode?: RedactionMode
   entropyThreshold?: number
   confidenceThreshold?: number
 }
@@ -25,6 +28,7 @@ export const defaultAgentPolicy: AgentPolicy = {
   enabled: kinds,
   blurFaces: true,
   maskStyle: 'blur',
+  redactionMode: 'ghost',
   allowlist: ['localhost', '127.0.0.1'],
 }
 
@@ -43,6 +47,9 @@ export function parseAgentPolicy(json: string): AgentPolicy {
   }
   if (typeof value.blurFaces !== 'boolean' || !maskStyles.includes(value.maskStyle)) {
     throw new Error('Set blurFaces to true or false and choose blur, pixelate or solid.')
+  }
+  if ('redactionMode' in value && !redactionModes.includes(value.redactionMode)) {
+    throw new Error('Choose ghost or strip as the text redaction mode.')
   }
   for (const list of ruleLists) {
     if (!(list in value)) continue

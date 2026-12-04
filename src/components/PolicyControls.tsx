@@ -12,7 +12,7 @@ export function downloadJson(filename: string, value: unknown) {
 }
 
 const categories = [
-  ['API keys & secrets', ['api-key', 'jwt', 'env', 'entropy', 'discord-token']],
+  ['API keys & secrets', ['api-key', 'jwt', 'env', 'entropy', 'discord-token', 'private-key']],
   ['Credit & debit cards', ['credit-card']],
   ['Indian IDs (Aadhaar, PAN, UPI)', ['aadhaar', 'pan', 'upi']],
   ['Emails', ['email']],
@@ -100,6 +100,14 @@ export function PolicyControls({ policy, change }: Props) {
   return <section className="rail-card" aria-label="Redaction policy">
     <div className="rail-section">
       <div className="rail-title"><h2><I.ListFilter/>Redaction policy</h2></div>
+      <label className="ghost-field">
+        Redaction mode
+        <select value={policy.redactionMode ?? 'strip'}
+          onChange={event => change({ ...policy, redactionMode: event.target.value === 'ghost' ? 'ghost' : 'strip' })}>
+          <option value="ghost">Ghost Handles</option>
+          <option value="strip">Strict Strip</option>
+        </select>
+      </label>
       <div className="policy-toggles">
         <label><input type="checkbox" checked={policy.blurFaces}
           onChange={event => change({ ...policy, blurFaces: event.target.checked })}/>Blur faces</label>

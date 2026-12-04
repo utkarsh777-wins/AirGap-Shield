@@ -24,14 +24,16 @@
       "dob",
       "expiry-date",
       "address",
-      "discord"
+      "discord",
+      "private-key"
     ],
     "blurFaces": true,
     "maskStyle": "blur",
     "allowlist": [
       "localhost",
       "127.0.0.1"
-    ]
+    ],
+    "redactionMode": "ghost"
   },
   "cases": [
     {
@@ -579,6 +581,108 @@
         }
       ],
       "sanitizedText": "DB_PASSWORD=\"[REDACTED_ENV_SECRET]\""
+    },
+    {
+      "id": "private-key-pem",
+      "text": "-----BEGIN PRIVATE KEY-----\nZmljdGl0aW91cw==\n-----END PRIVATE KEY-----",
+      "findings": [
+        {
+          "category": "private-key",
+          "value": "-----BEGIN PRIVATE KEY-----\nZmljdGl0aW91cw==\n-----END PRIVATE KEY-----"
+        }
+      ],
+      "sanitizedText": "[REDACTED_PRIVATE_KEY]"
     }
-  ]
+  ],
+  "ghost": {
+    "description": "Capture each synthetic text in a fresh vault using defaultPolicy and sourceOrigin. Substitute the minted handle for {handle} and a handle with one changed nonce digit for {forgedHandle}. Actions are evaluated in order. Approval decisions apply to the pending request for the current action. A pin covers only the matched handles at the exact scheme, host and effective port. Audit exports retain fixed category tokens.",
+    "cases": [
+      {
+        "id": "email-origin-and-decisions",
+        "text": "Email: lab@example.test",
+        "category": "email",
+        "handlePattern": "^XCRYPT_EMAIL_[0-9a-f]{8}$",
+        "sourceOrigin": "https://checkout.example.test",
+        "actions": [
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://evil-exfil.test",
+            "status": "blocked_exfiltration",
+            "result": "{handle}"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test:444",
+            "status": "blocked_exfiltration",
+            "result": "{handle}"
+          },
+          {
+            "payload": "{forgedHandle}",
+            "targetOrigin": "https://checkout.example.test",
+            "status": "blocked_exfiltration",
+            "result": "{forgedHandle}"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test/fill",
+            "status": "pending_approval",
+            "decision": "deny",
+            "resolvedStatus": "denied",
+            "result": "{handle}"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test",
+            "status": "pending_approval",
+            "decision": "approve_once",
+            "resolvedStatus": "ready",
+            "result": "lab@example.test"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test",
+            "status": "pending_approval",
+            "decision": "pin_origin",
+            "resolvedStatus": "ready",
+            "result": "lab@example.test"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test:443/fill",
+            "status": "ready",
+            "result": "lab@example.test"
+          }
+        ],
+        "echo": {
+          "text": "lab@example.test bGFiQGV4YW1wbGUudGVzdA== lab%40example.test",
+          "scrubbed": "{handle} {handle} {handle}"
+        }
+      },
+      {
+        "id": "api-key-always-asks",
+        "text": "Key sk-demo12345678",
+        "category": "api-key",
+        "handlePattern": "^XCRYPT_API_KEY_[0-9a-f]{8}$",
+        "sourceOrigin": "https://checkout.example.test",
+        "actions": [
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test",
+            "status": "pending_approval",
+            "decision": "pin_origin",
+            "resolvedStatus": "ready",
+            "result": "sk-demo12345678"
+          },
+          {
+            "payload": "{handle}",
+            "targetOrigin": "https://checkout.example.test",
+            "status": "pending_approval",
+            "decision": "deny",
+            "resolvedStatus": "denied",
+            "result": "{handle}"
+          }
+        ]
+      }
+    ]
+  }
 }
