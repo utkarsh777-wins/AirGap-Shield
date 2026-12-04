@@ -1,42 +1,18 @@
 import * as ort from 'onnxruntime-web/webgpu'
 import type { Observation, PerceptionAdapter } from './PerceptionAdapter'
+import { mapTileBox, mergeTileBoxes, ocrTiles, type OcrBox as Box, type Tile } from './ocrTiles'
 import { faultFrom, VisionError } from '../workers/visionFault'
 
 const DET_URL = '/models/paddle/det.onnx'
 const REC_URL = '/models/paddle/rec.onnx'
 const KEYS_URL = '/models/paddle/keys.txt'
 const DET_SIZE = 1280
-const SCREEN_DET_SIZE = 1280
-const REC_HEIGHT = 32
-const MAX_REC_WIDTH = 960
-const BOX_THRESHOLD = 0.28
+const TILE_DET_SIZE = 928
+const REC_HEIGHT = 48
+const BOX_THRESHOLD = 0.2
 const BOX_SCORE = 0.45
-const MAX_BOXES = 48
-
-interface Box {
-  x: number; y: number; w: number; h: number; score: number
-  crop: { centerX: number; centerY: number; width: number; height: number; angle: number }
-}
-
-function darkScreen(pixels: Uint8ClampedArray, width: number, height: number) {
-  let dark = 0, count = 0
-  for (let y = Math.floor(height * 0.21); y < height * 0.79; y += 3) {
-    for (let x = Math.floor(width * 0.18); x < width * 0.82; x += 3) {
-      const i = (y * width + x) * 4
-      if (pixels[i] * 54 + pixels[i + 1] * 183 + pixels[i + 2] * 19 < 110 * 256) dark++
-      count++
-    }
-  }
-  return dark > count * 0.75
-}
-
-function invertRgb(pixels: Uint8ClampedArray) {
-  for (let i = 0; i < pixels.length; i += 4) {
-    pixels[i] = 255 - pixels[i]
-    pixels[i + 1] = 255 - pixels[i + 1]
-    pixels[i + 2] = 255 - pixels[i + 2]
-  }
-}
+const SMALL_DICTIONARY_HEADER = '# PP-OCRv6_small_rec'
+const REC_BUCKETS = [160, 320, 640, 960, 1280, 1600, 1920, 2560, 3200]
 
 async function canUseWebGpu() {
   if (typeof navigator === 'undefined') return false
@@ -46,9 +22,7 @@ async function canUseWebGpu() {
 }
 
 /**
- * Mobile PaddleOCR DB detector + CRNN recognizer running entirely in the
- * perception worker. DBNet prefers WebGPU while the small, variable-width
- * recurrent recognition runs use the local WASM runtime.
+ * Local PaddleOCR DB detection and CTC recognition inside the perception worker.
  */
 export class OnnxPaddleAdapter implements PerceptionAdapter {
   private detector?: ort.InferenceSession
@@ -69,60 +43,42 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
       wasm: new URL('/ort/ort-wasm-simd-threaded.asyncify.wasm', self.location.origin).href,
     }
     // Single-threaded WASM also works without cross-origin isolation.
-    ort.env.wasm.numThreads = 1
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 1) : 1
     ort.env.logLevel = 'error'
 
     const [detBuffer, recBuffer, keysText, gpu] = await Promise.all([
       fetchModel(DET_URL), fetchModel(REC_URL), fetchText(KEYS_URL), forceWasm ? false : canUseWebGpu(),
     ]).catch(error => { throw new VisionError('ocr-fetch', error) })
     this.keys = keysText.replace(/\r\n/g, '\n').split('\n')
-    if (this.keys[this.keys.length - 1] === '') this.keys.pop()
+    if (this.keys.at(-1) === '') this.keys.pop()
+    if (this.keys.shift() !== SMALL_DICTIONARY_HEADER || this.keys.length !== 18709) {
+      throw new VisionError('ocr-fetch', new Error('Invalid PP-OCRv6 dictionary.'))
+    }
 
     const detector = await createSession(detBuffer, gpu)
     this.detector = detector.session
     if (detector.backend !== 'wasm') this.detectorModel = detBuffer
-    // In the browser profiles, WebGPU accelerated DBNet while the recurrent
-    // recognizer paid more in per-crop dispatch overhead than it saved.
+    // Use WASM for the variable-width CTC recognition batches.
     const recognizer = await createSession(recBuffer, false)
     this.recognizer = recognizer.session
     this.backend = detector.backend === recognizer.backend ? detector.backend
-      : 'DBNet ' + detector.backend + ' / CRNN ' + recognizer.backend
+      : 'DB ' + detector.backend + ' / CTC ' + recognizer.backend
   }
 
   async scan(bitmap: ImageBitmap): Promise<Observation[]> {
     if (!this.detector || !this.recognizer) throw new Error('PaddleOCR models are not initialized.')
 
-    const scale = scaleFor(bitmap.width, bitmap.height, DET_SIZE)
-    let detection
     try {
-      detection = await this.detect(bitmap, scale)
-    } catch (error) {
-      if (!this.detectorModel || faultFrom(error, 'ocr-preprocess') !== 'ocr-detect') {
-        throw new VisionError(faultFrom(error, 'ocr-preprocess'), error)
-      }
-      // One recovery attempt per worker. Keep scanning the same immutable
-      // bitmap and only return a result if the local WASM session succeeds.
-      const model = this.detectorModel
-      this.detectorModel = undefined
-      const failed = this.detector
-      this.detector = undefined
-      await failed.release().catch(() => {})
-      this.backend = 'wasm'
-      this.detector = (await createSession(model, false)).session
-      detection = await this.detect(bitmap, scale)
-        .catch(failure => { throw new VisionError(faultFrom(failure, 'ocr-preprocess'), failure) })
-    }
-    const { boxes, inverted } = detection
-    if (!boxes.length) return []
+      const tiles = ocrTiles(bitmap.width, bitmap.height)
+      const boxes = tiles ? await this.detectTiles(bitmap, tiles)
+        : await this.detectWithFallback(bitmap)
+      if (!boxes.length) return []
 
-    const observations: Observation[] = []
-    for (const [index, box] of boxes.entries()) {
-      // Keep the detector geometry even when the recognition budget runs out.
-      const text = index < MAX_BOXES ? await this.recognize(bitmap, box, inverted)
-        .catch(error => { throw new VisionError(faultFrom(error, 'ocr-preprocess'), error) }) : ''
-      observations.push({
+      const texts = await this.recognize(bitmap, boxes)
+        .catch(error => { throw new VisionError(faultFrom(error, 'ocr-preprocess'), error) })
+      return boxes.map((box, index) => ({
         id: 'ocr-' + index,
-        text,
+        text: texts[index] ?? '',
         type: 'text',
         confidence: box.score,
         x: box.x / bitmap.width,
@@ -133,30 +89,68 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
           centerX: box.crop.centerX / bitmap.width, centerY: box.crop.centerY / bitmap.height,
           w: box.crop.width / bitmap.width, h: box.crop.height / bitmap.height, angle: box.crop.angle,
         },
-      })
+      }))
+    } finally {
+      // The worker keeps its model sessions between scans. Clear per-image scratch data.
+      if (this.detectorCanvas) this.detectorCanvas.width = this.detectorCanvas.width
+      if (this.recognitionCanvas) this.recognitionCanvas.width = this.recognitionCanvas.width
+      this.detectionInput?.fill(0)
+      this.recognitionInput?.fill(0)
     }
-    return observations
   }
 
-  private async detect(bitmap: ImageBitmap, scale: Scale) {
+  private async detectTiles(bitmap: ImageBitmap, tiles: Tile[]) {
+    const detections = []
+    for (const tile of tiles) {
+      const boxes = await this.detectWithFallback(bitmap, tile)
+      for (const box of boxes) detections.push(mapTileBox(box, tile))
+    }
+    return mergeTileBoxes(detections)
+  }
+
+  private async detectWithFallback(bitmap: ImageBitmap, tile?: Tile) {
+    const target = tile ? TILE_DET_SIZE : DET_SIZE
+    const scale = scaleFor(tile?.w ?? bitmap.width, tile?.h ?? bitmap.height, target)
+    let detection
+    try {
+      detection = await this.detect(bitmap, scale, tile)
+    } catch (error) {
+      if (!this.detectorModel || faultFrom(error, 'ocr-preprocess') !== 'ocr-detect') {
+        throw new VisionError(faultFrom(error, 'ocr-preprocess'), error)
+      }
+      // One recovery attempt per worker. Keep scanning the same immutable
+      // bitmap and only return a result if the local WASM session succeeds.
+      const model = this.detectorModel
+      this.detectorModel = undefined
+      const failed = this.detector
+      this.detector = undefined
+      await failed?.release().catch(() => {})
+      this.backend = 'wasm'
+      this.detector = (await createSession(model, false)).session
+      detection = await this.detect(bitmap, scale, tile)
+        .catch(failure => { throw new VisionError(faultFrom(failure, 'ocr-preprocess'), failure) })
+    }
+    return detection
+  }
+
+  private async detect(bitmap: ImageBitmap, scale: Scale, tile?: Tile) {
     const session = this.detector!
     const canvas = this.detectorCanvas ??= new OffscreenCanvas(scale.dw, scale.dh)
     if (canvas.width !== scale.dw) canvas.width = scale.dw
     if (canvas.height !== scale.dh) canvas.height = scale.dh
     const c = canvas.getContext('2d', { willReadFrequently: true })!
-    c.drawImage(bitmap, 0, 0, scale.dw, scale.dh)
+    if (tile) c.drawImage(bitmap, tile.x, tile.y, tile.w, tile.h, 0, 0, scale.dw, scale.dh)
+    else c.drawImage(bitmap, 0, 0, scale.dw, scale.dh)
     const pixels = c.getImageData(0, 0, scale.dw, scale.dh).data
-    const inverted = darkScreen(pixels, scale.dw, scale.dh)
-    if (inverted) invertRgb(pixels)
     const size = scale.dw * scale.dh
     if (this.detectionInput?.length !== 3 * size) this.detectionInput = new Float32Array(3 * size)
     const input = this.detectionInput
     for (let i = 0; i < size; i++) {
       const p = i * 4
       // ImageNet normalization used by the DB detector.
-      input[i] = (pixels[p] / 255 - 0.485) / 0.229
+      input[i] = (pixels[p + 2] / 255 - 0.485) / 0.229
       input[size + i] = (pixels[p + 1] / 255 - 0.456) / 0.224
-      input[size * 2 + i] = (pixels[p + 2] / 255 - 0.406) / 0.225
+      input[size * 2 + i] = (pixels[p] / 255 - 0.406) / 0.225
     }
     const tensor = new ort.Tensor('float32', input, [1, 3, scale.dh, scale.dw])
     try {
@@ -164,55 +158,80 @@ export class OnnxPaddleAdapter implements PerceptionAdapter {
         .catch(error => { throw new VisionError('ocr-detect', error) })
       try {
         const map = result[session.outputNames[0]].data as Float32Array
-        return { boxes: connectedTextBoxes(map, scale, bitmap.width, bitmap.height), inverted }
+        return connectedTextBoxes(map, scale, tile?.w ?? bitmap.width, tile?.h ?? bitmap.height)
       }
       finally { for (const value of Object.values(result)) value.dispose() }
     } finally { tensor.dispose() }
   }
 
-  private async recognize(bitmap: ImageBitmap, box: Box, inverted: boolean): Promise<string> {
-    const session = this.recognizer!
-    const { crop } = box
-    const width = Math.max(8, Math.min(MAX_REC_WIDTH, Math.round(crop.width * REC_HEIGHT / crop.height)))
-    const canvas = this.recognitionCanvas ??= new OffscreenCanvas(MAX_REC_WIDTH, REC_HEIGHT)
-    const c = canvas.getContext('2d', { willReadFrequently: true })!
-    c.resetTransform()
-    c.fillStyle = inverted ? '#000' : '#fff'
-    c.fillRect(0, 0, width, REC_HEIGHT)
-    c.setTransform(width / crop.width, 0, 0, REC_HEIGHT / crop.height, width / 2, REC_HEIGHT / 2)
-    c.rotate(-crop.angle)
-    c.translate(-crop.centerX, -crop.centerY)
-    c.drawImage(bitmap, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h)
-    const pixels = c.getImageData(0, 0, width, REC_HEIGHT).data
-    if (inverted) invertRgb(pixels)
-    const size = width * REC_HEIGHT
-    const buffer = this.recognitionInput ??= new Float32Array(3 * MAX_REC_WIDTH * REC_HEIGHT)
-    const input = buffer.subarray(0, 3 * size)
-    let darkest = 255, brightest = 0
-    for (let p = 0; p < pixels.length; p += 4) {
-      const luminance = (pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3
-      darkest = Math.min(darkest, luminance)
-      brightest = Math.max(brightest, luminance)
+  private async recognize(bitmap: ImageBitmap, boxes: Box[]): Promise<string[]> {
+    const buckets = new Map<number, { box: Box; index: number; width: number }[]>()
+    for (const [index, box] of boxes.entries()) {
+      const width = Math.max(8, Math.ceil(box.crop.width * REC_HEIGHT / box.crop.height))
+      const bucket = REC_BUCKETS.find(limit => width <= limit) ?? Math.ceil(width / 64) * 64
+      const crops = buckets.get(bucket) ?? []
+      crops.push({ box, index, width })
+      buckets.set(bucket, crops)
     }
-    const range = brightest - darkest
-    const stretch = range >= 8 && range <= 72
-    const offset = stretch ? darkest : 0
-    const divisor = stretch ? range / 2 : 127.5
-    for (let i = 0; i < size; i++) {
-      const p = i * 4
-      input[i] = Math.max(-1, Math.min(1, (pixels[p] - offset) / divisor - 1))
-      input[size + i] = Math.max(-1, Math.min(1, (pixels[p + 1] - offset) / divisor - 1))
-      input[size * 2 + i] = Math.max(-1, Math.min(1, (pixels[p + 2] - offset) / divisor - 1))
+
+    const texts: string[] = []
+    for (const [bucket, crops] of buckets) {
+      // The CTC output has 18,710 logits per step. Bound the batch by its total width.
+      const batchSize = Math.max(1, Math.min(8, Math.floor(1280 / bucket)))
+      for (let start = 0; start < crops.length; start += batchSize) {
+        const batch = crops.slice(start, start + batchSize)
+        const plane = bucket * REC_HEIGHT
+        const size = 3 * plane * batch.length
+        if (!this.recognitionInput || this.recognitionInput.length < size) this.recognitionInput = new Float32Array(size)
+        const input = this.recognitionInput.subarray(0, size)
+        input.fill(0) // PaddleOCR pads the normalized crop with zeros.
+        for (const [index, { box, width }] of batch.entries()) {
+          const canvas = this.recognitionCanvas ??= new OffscreenCanvas(bucket, REC_HEIGHT)
+          if (canvas.width < width) canvas.width = bucket
+          const c = canvas.getContext('2d', { willReadFrequently: true })!
+          c.resetTransform()
+          c.clearRect(0, 0, width, REC_HEIGHT)
+          const { crop } = box
+          c.setTransform(width / crop.width, 0, 0, REC_HEIGHT / crop.height, width / 2, REC_HEIGHT / 2)
+          c.rotate(-crop.angle)
+          c.translate(-crop.centerX, -crop.centerY)
+          c.drawImage(bitmap, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h)
+          const pixels = c.getImageData(0, 0, width, REC_HEIGHT).data
+          const offset = index * 3 * plane
+          for (let y = 0; y < REC_HEIGHT; y++) {
+            for (let x = 0; x < width; x++) {
+              const pixel = (y * width + x) * 4
+              const i = offset + y * bucket + x
+              if (pixels[pixel + 3] === 0) continue
+              input[i] = pixels[pixel + 2] / 127.5 - 1
+              input[i + plane] = pixels[pixel + 1] / 127.5 - 1
+              input[i + 2 * plane] = pixels[pixel] / 127.5 - 1
+            }
+          }
+        }
+
+        const session = this.recognizer!
+        const tensor = new ort.Tensor('float32', input, [batch.length, 3, REC_HEIGHT, bucket])
+        try {
+          const result = await session.run({ [session.inputNames[0]]: tensor })
+            .catch(error => { throw new VisionError('ocr-recognize', error) })
+          try {
+            const output = result[session.outputNames[0]]
+            const [count, time, classes] = output.dims
+            if (count !== batch.length || classes !== this.keys.length + 1) {
+              throw new VisionError('ocr-recognize', new Error('Unexpected PP-OCRv6 CTC output shape.'))
+            }
+            const data = output.data as Float32Array
+            for (const [index, crop] of batch.entries()) {
+              const begin = index * time * classes
+              const steps = Math.ceil(time * crop.width / bucket)
+              texts[crop.index] = decodeCtc(data.subarray(begin, begin + steps * classes), steps, classes, this.keys)
+            }
+          } finally { for (const value of Object.values(result)) value.dispose() }
+        } finally { tensor.dispose() }
+      }
     }
-    const tensor = new ort.Tensor('float32', input, [1, 3, REC_HEIGHT, width])
-    try {
-      const result = await session.run({ [session.inputNames[0]]: tensor })
-        .catch(error => { throw new VisionError('ocr-recognize', error) })
-      try {
-        const output = result[session.outputNames[0]]
-        return decodeCtc(output.data as Float32Array, output.dims as number[], this.keys)
-      } finally { for (const value of Object.values(result)) value.dispose() }
-    } finally { tensor.dispose() }
+    return texts
   }
 
   dispose() {
@@ -364,12 +383,7 @@ function connectedTextBoxes(map: Float32Array, scale: Scale, srcW: number, srcH:
   return boxes.sort((a, b) => (a.y - b.y) || (a.x - b.x))
 }
 
-function decodeCtc(data: Float32Array, dims: readonly number[], keys: string[]): string {
-  if (dims.length < 3) return ''
-  // This PaddleOCR export emits [time, batch=1, classes]; the standard
-  // [batch=1, time, classes] layout has the same contiguous time stride.
-  const time = dims[0] * dims[1]
-  const classes = dims[dims.length - 1]
+function decodeCtc(data: Float32Array, time: number, classes: number, keys: string[]): string {
   if (!Number.isFinite(time) || !Number.isFinite(classes) || classes < 2) return ''
   let text = ''
   let last = 0

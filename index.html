@@ -1,9 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#090b0e" />
+  <script>
+    try {
+      if (localStorage.getItem('xcrypt-ui-theme') === 'light') {
+        document.documentElement.dataset.theme = 'light'
+        document.querySelector('meta[name="theme-color"]').content = '#F6F1E7'
+      }
+    } catch {}
+  </script>
   <link rel="icon" href="/shield-192.png" />
   <title>XCrypt Agent</title>
 </head>

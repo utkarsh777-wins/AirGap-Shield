@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { chromium } from 'playwright-core'
+import { captureScanResults, scanEditorFixture } from './benchmark-agent-ocr.mjs'
 
 const origin = new URL(process.env.XCRYPT_ORIGIN || 'http://127.0.0.1:4173').origin
 const channels = process.env.XCRYPT_BROWSER ? [process.env.XCRYPT_BROWSER] : ['chrome', 'msedge']
@@ -18,6 +19,7 @@ async function assertLayout(page, route) {
   assert.equal(response.headers()['cross-origin-embedder-policy'], 'credentialless')
   assert.equal(await page.title(), 'XCrypt Agent')
   await page.getByRole('heading', { name: 'Redact screenshots and page text' }).waitFor()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false,
     route + ' overflows at ' + page.viewportSize().width)
   return response
@@ -27,6 +29,31 @@ async function download(page, name) {
   const fileEvent = page.waitForEvent('download')
   await page.getByRole('button', { name }).click()
   return readFile(await (await fileEvent).path())
+}
+
+async function verifyThemes(page) {
+  for (const theme of ['light', 'dark']) {
+    await page.getByRole('button', { name: 'Switch to ' + theme + ' mode' }).click()
+    await assertLayout(page, '/')
+    assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
+    assert.equal(await page.evaluate(() => localStorage.getItem('xcrypt-ui-theme')), theme)
+    const colors = await page.getByRole('button', { name: 'Evaluate action' }).evaluate(button => {
+      const style = getComputedStyle(button)
+      const card = getComputedStyle(button.closest('.rail-card'))
+      return [style.color, style.backgroundColor, card.backgroundColor]
+    })
+    const luminance = color => {
+      const rgb = color.match(/\d+/g).slice(0, 3).map(Number).map(value => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
+    }
+    const contrast = (one, two) => (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05)
+    const [fg, bg, card] = colors.map(luminance)
+    assert.ok(contrast(fg, bg) >= 4.5, theme + ' action text contrast')
+    assert.ok(contrast(bg, card) >= 3, theme + ' action boundary contrast')
+  }
 }
 
 async function regionAppears(page, category) {
@@ -101,6 +128,7 @@ async function verifyGhostFlow(page) {
   await target.fill(source + '/form')
   await evaluate.click()
   await page.getByText('Action paused for approval.').waitFor()
+  await page.getByText('First-time unpinned origin — approve once or pin for this session.', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Deny (Send Decoy)' }).click()
   await page.getByText('Denied. The action retains its decoy handles.').waitFor()
   await evaluate.click()
@@ -121,6 +149,15 @@ async function verifyGhostFlow(page) {
   await page.getByRole('button', { name: 'Revoke ' + handle }).click()
   await evaluate.click()
   await page.getByText('Release blocked.', { exact: false }).waitFor()
+  await raw.fill('sk-fixture42Xk1UKF9tC27v0b')
+  await page.waitForFunction(() => document.querySelector('.agent-redacted-text')?.textContent.startsWith('XCRYPT_API_KEY_'))
+  await action.fill(await output.innerText())
+  await evaluate.click()
+  await page.getByText('High-risk credential — requires approval on every action.', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Approve Once' }).click()
+  await evaluate.click()
+  await page.getByText('High-risk credential — requires approval on every action.', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Deny (Send Decoy)' }).click()
   await mode.selectOption('strip')
 }
 
@@ -141,6 +178,7 @@ async function verifyOfflineScan(context, page, width) {
   assert.equal(response.fromServiceWorker(), true)
   assert.equal(await page.evaluate(() => navigator.onLine), false)
   assert.equal(await page.evaluate(() => crossOriginIsolated), true)
+  await verifyThemes(page)
   await verifyGhostFlow(page)
 
   const raw = page.getByLabel('Raw DOM / page text')
@@ -207,9 +245,31 @@ async function verifyOfflineScan(context, page, width) {
     await page.waitForFunction(() => [...document.querySelectorAll('button')].some(
       button => button.textContent === 'Download Safe Image' && !button.disabled), null, { timeout })
     assert.doesNotMatch(await page.getByLabel('Redaction audit log').innerText(), /REDACTED_FACE/)
+    await page.getByRole('checkbox', { name: 'Blur faces' }).check()
+    await regionAppears(page, 'face')
   }
   await page.getByRole('button', { name: 'Validate Payload Locally' }).click()
   await page.getByText(/Network requests issued: 0/).waitFor()
+
+  if (width === 1440) {
+    await page.getByRole('button', { name: 'Clear text' }).click()
+    for (const [imageWidth, imageHeight] of [[1920, 1080], [2560, 1440]]) {
+      for (const theme of ['dark', 'light']) {
+        if (await page.locator('html').getAttribute('data-theme') !== theme) {
+          await page.getByRole('button', { name: 'Switch to ' + theme + ' mode' }).click()
+        }
+        const result = await scanEditorFixture(page, imageWidth, imageHeight, theme)
+        console.log('Offline editor ' + imageHeight + 'p ' + theme + ' ' + JSON.stringify(result))
+        assert.deepEqual(result.recall, ['OpenAI-style key', 'GitHub-style key', 'JWT', '.env', 'IPv4', 'IPv6', 'Email'])
+        assert.deepEqual(result.falsePositives, [])
+        assert.deepEqual(result.status, [{ name: 'paddle', ok: true }, { name: 'face', ok: true }])
+        const audit = JSON.parse(await download(page, 'Download Audit JSON'))
+        assert.ok(validateAudit(audit), JSON.stringify(validateAudit.errors))
+        const payload = JSON.parse(await page.getByLabel('Sanitized outbound JSON payload').innerText())
+        assert.deepEqual(audit.entries, payload.audit)
+      }
+    }
+  }
 }
 
 for (const channel of channels) {
@@ -231,15 +291,17 @@ for (const channel of channels) {
           navigator.clipboard.writeText = async text => { window.copiedText = text }
           navigator.clipboard.write = async ([item]) => { window.copiedImageSize = (await item.getType('image/png')).size }
         }, origin)
+        await captureScanResults(context)
 
         const page = await context.newPage()
         await assertLayout(page, '/agent')
         await assertLayout(page, '/')
+        await verifyThemes(page)
         await verifyPolicy(page)
         await verifyOfflineScan(context, page, width)
         assert.deepEqual(faults, [], 'Unexpected browser errors or failed requests')
         assert.deepEqual(external, [], 'External requests')
-        console.log(channel + ' ' + width + 'px: root and alias, policy, offline ghost actions, cached OCR/BlazeFace, opaque PNG, schema-valid audit, no errors or external HTTP requests')
+        console.log(channel + ' ' + width + 'px: both themes, no overflow, offline ghost actions and OCR/BlazeFace, opaque PNG, schema-valid audit, no errors or external HTTP requests')
       } finally {
         await context.close()
       }

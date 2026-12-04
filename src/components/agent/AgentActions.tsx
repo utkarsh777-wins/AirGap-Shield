@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { ActionAuditEntry } from '../../core/audit'
-import { type ActionKind, type ActionResult, type ApprovalDecision, type ApprovalRequest, type Detokenizer } from '../../core/detokenizer'
+import { approvalHelp, type ActionKind, type ActionResult, type ApprovalDecision, type ApprovalRequest, type Detokenizer } from '../../core/detokenizer'
 import type { GhostVault } from '../../core/ghostVault'
 import type { TextDetection } from '../../core/sanitizer'
 import { labels } from '../categoryLabels'
@@ -105,7 +105,7 @@ export function AgentActions({ vault, detokenizer, detections, onAudit }: Props)
               <option value="fill">Fill input</option><option value="tool_call">Call tool</option><option value="send_payload">Send payload</option>
             </select>
           </label>
-          <div className="file-actions"><button type="submit" disabled={!!pending}>Evaluate action</button></div>
+          <button type="submit" className="agent-test-btn" disabled={!!pending}>Evaluate action</button>
         </form>
         {status && <p role="status" className="policy-status">{status}</p>}
         {pending && <div className="ghost-approval">
@@ -113,7 +113,7 @@ export function AgentActions({ vault, detokenizer, detections, onAudit }: Props)
           <ul className="vault-list">{pending.handles.map(({ handle, category }) =>
             <li key={handle}><code>{handle}</code><span>{labels[category]}</span></li>)}</ul>
           <p className="agent-note">{pending.expiresAt > now
-            ? 'High-risk handles require approval on every action.'
+            ? approvalHelp(pending)
             : 'This approval has expired.'}</p>
           <div className="file-actions">
             <button type="button" disabled={pending.expiresAt <= now} onClick={() => decide('approve_once')}>Approve Once</button>

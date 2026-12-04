@@ -7,9 +7,10 @@ import { defaultAgentPolicy, type AgentPolicy } from '../core/policy'
 import { sanitizeTextPayload } from '../core/sanitizer'
 import { createSampleScreenshot } from '../core/sampleScreenshot'
 import { PolicyControls, downloadJson } from '../components/PolicyControls'
+import { ThemeToggle } from '../components/ThemeToggle'
 import { AgentActions } from '../components/agent/AgentActions'
 import { RedactedImage } from '../components/agent/RedactedImage'
-import { scanImageBitmap } from '../components/agent/scanImage'
+import { ImageScanClient } from '../components/agent/scanImage'
 import { paintMask } from '../components/masks'
 import { icons as I } from '../components/icons'
 import { labels } from '../components/categoryLabels'
@@ -49,6 +50,7 @@ export function AgentGuardPage() {
   const [geminiKey, setGeminiKey] = useState('')
   const [agentResult, setAgentResult] = useState('')
   const [running, setRunning] = useState(false)
+  const [imageScanner] = useState(() => new ImageScanClient())
   const fileInput = useRef<HTMLInputElement>(null)
   const scanSequence = useRef(0)
   const scanController = useRef<AbortController | null>(null)
@@ -88,11 +90,12 @@ export function AgentGuardPage() {
   useEffect(() => () => {
     scanSequence.current++
     scanController.current?.abort()
+    imageScanner.dispose()
     detokenizer.cancelPending()
     vault.revokeAll()
     if (exportRaster.current) exportRaster.current.width = 0
     if (previewRaster.current) previewRaster.current.width = 0
-  }, [detokenizer, vault])
+  }, [detokenizer, imageScanner, vault])
 
   const scanSource = async (input: LoadedImage['input'], scanPolicy = policy) => {
     const sequence = ++scanSequence.current
@@ -113,17 +116,16 @@ export function AgentGuardPage() {
       const decoded = await createImageBitmap(input)
       try {
         if (sequence !== scanSequence.current) return
-        const scale = Math.min(1, 1400 / Math.max(decoded.width, decoded.height))
         raster = document.createElement('canvas')
-        raster.width = Math.max(1, Math.round(decoded.width * scale))
-        raster.height = Math.max(1, Math.round(decoded.height * scale))
+        raster.width = decoded.width
+        raster.height = decoded.height
         const ctx = raster.getContext('2d', { alpha: false })
         if (!ctx) throw new Error('Image canvas unavailable')
         ctx.drawImage(decoded, 0, 0, raster.width, raster.height)
       } finally {
         decoded.close()
       }
-      const result = await scanImageBitmap(await createImageBitmap(raster), scanPolicy, controller.signal)
+      const result = await imageScanner.scan(await createImageBitmap(raster), scanPolicy, controller.signal)
       if (sequence !== scanSequence.current) return
       if (result.complete) {
         output = document.createElement('canvas')
@@ -331,6 +333,7 @@ export function AgentGuardPage() {
         <span className={'ai-pill' + (analysis ? ' active' : '')} title={aiNote}>
           <I.BrainCircuit/>{analysis ? 'Image analyzed' : scanning ? 'Scanning image' : image ? 'Image export held' : 'Ready to scan'}
         </span>
+        <ThemeToggle/>
       </div>
     </div></header>
 

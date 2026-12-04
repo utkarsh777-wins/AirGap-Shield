@@ -3,7 +3,7 @@ import type { Observation, PerceptionAdapter } from '../adapters/PerceptionAdapt
 import { defaultAgentPolicy, type AgentPolicy } from '../core/policy'
 import type { AdapterName } from './protocol'
 import { hasCompleteAnalysis } from './protocol'
-import { scanImage } from './scanner'
+import { createImageScanner, scanImage } from './scanner'
 import { VisionError } from './visionFault'
 
 const noFaces = { ...defaultAgentPolicy, blurFaces: false }
@@ -24,6 +24,27 @@ function fixture(observations: Observation[], policy: AgentPolicy = noFaces) {
     scan: () => scanImage({ bitmap: bitmap as unknown as ImageBitmap, policy }, loaders),
   }
 }
+
+it('initializes each model once and closes each bitmap before returning its scan', async () => {
+  const { bitmap, paddle, loaders } = fixture([text('mail', 'person@example.test', 0.2, 0.2)])
+  const face = { init: vi.fn(async () => {}), scan: vi.fn(async () => []), dispose: vi.fn() }
+  const scanner = createImageScanner({ ...loaders, face: async () => face })
+  const second = { ...bitmap, close: vi.fn() }
+  const firstResult = await scanner.scan({ bitmap: bitmap as unknown as ImageBitmap, policy: defaultAgentPolicy })
+  const secondResult = await scanner.scan({ bitmap: second as unknown as ImageBitmap, policy: defaultAgentPolicy })
+
+  expect(firstResult.regions).toEqual(secondResult.regions)
+  for (const adapter of [paddle, face]) {
+    expect(adapter.init).toHaveBeenCalledOnce()
+    expect(adapter.scan).toHaveBeenCalledTimes(2)
+    expect(adapter.dispose).not.toHaveBeenCalled()
+  }
+  expect(bitmap.close).toHaveBeenCalledOnce()
+  expect(second.close).toHaveBeenCalledOnce()
+  scanner.dispose()
+  expect(paddle.dispose).toHaveBeenCalledOnce()
+  expect(face.dispose).toHaveBeenCalledOnce()
+})
 
 it('masks adjacent form values and address continuations and keeps raw OCR text in the worker', async () => {
   const input = [

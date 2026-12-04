@@ -28,6 +28,12 @@ export interface ApprovalRequest {
   expiresAt: number
 }
 
+export function approvalHelp({ handles }: ApprovalRequest): string {
+  return handles.some(({ category }) => needsEveryUseApproval(category))
+    ? 'High-risk credential — requires approval on every action.'
+    : 'First-time unpinned origin — approve once or pin for this session.'
+}
+
 export type ActionResult =
   | { status: 'pending_approval'; request: ApprovalRequest; auditEntries: ActionAuditEntry[] }
   | { status: 'stale_approval'; auditEntries: [] }

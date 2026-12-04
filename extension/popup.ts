@@ -1,4 +1,4 @@
-import type { ApprovalDecision, ApprovalRequest } from '../src/core/detokenizer'
+import { approvalHelp, type ApprovalDecision, type ApprovalRequest } from '../src/core/detokenizer'
 import type { PopupRequest, PopupResponse } from './protocol'
 
 const copy = document.querySelector<HTMLButtonElement>('#copy')!
@@ -11,6 +11,7 @@ const evaluate = document.querySelector<HTMLButtonElement>('#evaluate')!
 const approval = document.querySelector<HTMLElement>('#approval')!
 const target = document.querySelector<HTMLParagraphElement>('#approval-target')!
 const handles = document.querySelector<HTMLUListElement>('#approval-handles')!
+const help = document.querySelector<HTMLParagraphElement>('#approval-help')!
 const counts = document.querySelector<HTMLDListElement>('#counts')!
 const decisionButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-decision]')]
 
@@ -32,6 +33,7 @@ function render(response: PopupResponse, message: string) {
   if ([...field.options].some(option => option.value === previous)) field.value = previous
   approval.hidden = !pending
   target.textContent = pending ? pending.targetOrigin + ' · ' + response.fieldId : ''
+  help.textContent = pending ? approvalHelp(pending) : ''
   handles.replaceChildren(...(pending?.handles.map(({ handle, category }) => {
     const li = document.createElement('li')
     li.textContent = handle + ' · ' + category

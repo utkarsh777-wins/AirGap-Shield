@@ -1,5 +1,15 @@
 # XCrypt Agent development log
 
+## Phase 2B · Themes and full-resolution OCR
+
+The header theme toggle saves only the preferred appearance. The document reads the setting before loading the stylesheet. The sandbox and extension popup use the detokenizer's category rule to show whether approval is needed for an unpinned origin or on every use.
+
+Large screenshots reach the image worker at source resolution. A reused detector canvas scans overlapping tiles through one model session. The worker maps detections back to source pixels, suppresses duplicates, and joins fragments clipped by a shared edge. Recognition reads the merged crops from the original raster and sends only geometry and category labels back to the page. Small images still use the single-pass detector path.
+
+PP-OCRv6 Small now ships by default with the official ONNX exports and the ordered character list from its recognition configuration. It uses native dark-screen polarity and 48 px recognition batches. A successful scan leaves the model sessions ready for a second scan. Cancellation or failure terminates that worker before another image can use it. [OCR benchmark report](ocr-upgrade-report.md)
+
+TypeScript, all 184 Vitest tests, the production web build, and the MV3 build passed. Chrome and Edge passed both app themes at 1440 and 390 px. The production build achieved 7/7 exact recall for 1080p and 1440p editor screenshots offline, with zero external requests and zero raw secrets in audit exports.
+
 ## Phase 2A · Ghost handles and extension
 
 Text sanitization now supports Ghost Handles and Strict Strip. The web app keeps a session vault and shows handle metadata through the Active Session Vault drawer. The Agent Action Sandbox tests an outbound payload against the capture origin, freezes eligible actions that need approval and reports the release decision. Screenshot OCR still returns mask geometry and classifications, and image exports use opaque masks.

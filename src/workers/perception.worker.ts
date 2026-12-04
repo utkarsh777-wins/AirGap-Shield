@@ -1,6 +1,8 @@
-import { scanImage } from './scanner'
+import { createImageScanner } from './scanner'
 import type { ImageScanRequest } from './protocol'
 
+const scanner = createImageScanner()
+
 self.onmessage = async ({ data }: MessageEvent<ImageScanRequest>) => {
-  self.postMessage(await scanImage(data))
+  self.postMessage(await scanner.scan(data))
 }

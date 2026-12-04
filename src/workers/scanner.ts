@@ -148,33 +148,59 @@ function maskRegions(boxes: Observation[], policy: AgentPolicy, bitmap: ImageBit
   return regions
 }
 
-export async function scanImage({ bitmap, policy }: ImageScanRequest, loaders = loadAdapters): Promise<ImageScanResponse> {
-  const start = performance.now()
-  const names: AdapterName[] = policy.blurFaces ? ['paddle', 'face'] : ['paddle']
-  try {
-    const results = await Promise.all(names.map(async name => {
-      let adapter: PerceptionAdapter | undefined
-      let fallback: VisionFault = 'adapter-import'
-      try {
+export function createImageScanner(loaders = loadAdapters) {
+  const adapters = new Map<AdapterName, PerceptionAdapter>()
+
+  function disposeAdapter(name: AdapterName) {
+    const adapter = adapters.get(name)
+    adapters.delete(name)
+    try { adapter?.dispose() } catch { /* The worker also releases resources on termination. */ }
+  }
+
+  async function scanAdapter(name: AdapterName, bitmap: ImageBitmap, policy: AgentPolicy) {
+    let fallback: VisionFault = 'adapter-import'
+    try {
+      let adapter = adapters.get(name)
+      if (!adapter) {
         adapter = await loaders[name]()
+        adapters.set(name, adapter)
         fallback = 'adapter-init'
         await adapter.init()
-        fallback = 'adapter-scan'
-        const observations = await adapter.scan(bitmap)
-        fallback = 'scan-result'
-        return { status: { name, ok: true } satisfies AdapterStatus, regions: maskRegions(observations, policy, bitmap) }
-      } catch (error) {
-        return { status: { name, ok: false, fault: faultFrom(error, fallback) } satisfies AdapterStatus, regions: [] }
-      } finally {
-        try { adapter?.dispose() } catch { /* The dedicated worker also releases the adapter on termination. */ }
       }
-    }))
-    return {
-      regions: results.flatMap(result => result.regions),
-      adapters: results.map(result => result.status),
-      latency: performance.now() - start,
+      fallback = 'adapter-scan'
+      const observations = await adapter.scan(bitmap)
+      fallback = 'scan-result'
+      return { status: { name, ok: true } satisfies AdapterStatus, regions: maskRegions(observations, policy, bitmap) }
+    } catch (error) {
+      disposeAdapter(name)
+      return { status: { name, ok: false, fault: faultFrom(error, fallback) } satisfies AdapterStatus, regions: [] }
     }
+  }
+
+  return {
+    async scan({ bitmap, policy }: ImageScanRequest): Promise<ImageScanResponse> {
+      const start = performance.now()
+      const names: AdapterName[] = policy.blurFaces ? ['paddle', 'face'] : ['paddle']
+      try {
+        const results = await Promise.all(names.map(name => scanAdapter(name, bitmap, policy)))
+        return {
+          regions: results.flatMap(result => result.regions),
+          adapters: results.map(result => result.status),
+          latency: performance.now() - start,
+        }
+      } finally {
+        bitmap.close()
+      }
+    },
+    dispose() { for (const name of adapters.keys()) disposeAdapter(name) },
+  }
+}
+
+export async function scanImage(request: ImageScanRequest, loaders = loadAdapters): Promise<ImageScanResponse> {
+  const scanner = createImageScanner(loaders)
+  try {
+    return await scanner.scan(request)
   } finally {
-    bitmap.close()
+    scanner.dispose()
   }
 }

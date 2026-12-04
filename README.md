@@ -9,7 +9,9 @@ XCrypt Agent is an offline-first privacy firewall for AI browser agents. It reda
 3. Review the result. **Blur**, **Pixelate**, and **Solid** control the local image preview. Click a masked region to reveal it in the preview. **Copy Safe Image** and **Download Safe Image** use the analyzed raster with opaque masks, including unreadable text regions. Image export is held while analysis is pending or a required model fails. Review for missed content before you share.
 4. Copy the redacted text or download the versioned JSON audit. Audit entries record timestamps, actions, categories, fixed redaction tokens and surfaces. The outbound report contains these entries and analysis metadata. You can validate it locally or explicitly send the displayed report with the optional Gemini handoff.
 
-Import and export the redaction policy as JSON to reuse it across sessions. After the production service worker finishes its first online installation, the application shell, models, dictionaries and runtimes are available offline. Screenshots, page text, and OCR run locally.
+Use **Light** or **Dark** in the header to change the appearance. The browser remembers the theme locally. Import and export the redaction policy as JSON to reuse it across sessions.
+
+After the production service worker finishes its first online installation, the application shell, models, dictionaries and runtimes are available offline. Screenshots, page text, and OCR run locally.
 
 ## Ghost handles and approvals
 
@@ -34,7 +36,7 @@ The extension is scoped to the active tab and has its own vault and audit counts
 ```mermaid
 flowchart LR
   S["Screenshot"] --> W["Dedicated image worker"]
-  W --> P["PaddleOCR · DBNet + CRNN"]
+  W --> P["PP-OCRv6 Small · DB + CTC"]
   W --> F["MediaPipe BlazeFace"]
   D["Pasted DOM text"] --> R["Deterministic risk engine"]
   P --> R
@@ -46,7 +48,8 @@ flowchart LR
   T --> A
 ```
 
-- **PaddleOCR** uses ONNX Runtime Web. The DBNet detector prefers WebGPU when supported and falls back to WASM. The CRNN recognizer uses local WASM. ONNX Runtime uses one WASM thread and works without cross-origin isolation.
+- **PP-OCRv6 Small** is the production OCR model and runs offline through ONNX Runtime Web. Detection prefers WebGPU when supported and falls back to WASM. Recognition runs on WASM with 48 px, aspect-preserving crops batched by width, and keeps the screenshot's original polarity. Images up to 1280 × 960 use one detector pass. Larger screenshots keep their source resolution and use overlapping tiles. The worker merges detections in source pixels and reads each merged line from the original raster.
+- The image worker reuses initialized OCR and BlazeFace sessions for successive scans. Each scan closes its bitmap and clears OCR scratch buffers. An interrupted or failed scan restarts the worker before the next image can be analyzed. [OCR benchmark report](docs/ocr-upgrade-report.md)
 - **BlazeFace** uses MediaPipe Tasks Vision on the CPU. Face masking can be disabled independently of OCR.
 - The **risk engine** combines regex and context rules with Luhn for cards, Verhoeff for Aadhaar and a Shannon entropy threshold for unknown secrets. It matches labeled values inline and on adjacent text lines. The image worker also links nearby OCR boxes to their labels and joins tightly split tokens. Raw OCR text stays in the worker, which returns mask geometry, classifications and scan status. The unit suite checks that representative OCR text regions classify within 5 ms at p95.
 - **Workbox** precaches the local models and one ONNX Runtime WASM binary. Releases wait to activate until previous clients close so open tabs can still load their worker chunks.
@@ -69,7 +72,7 @@ npx tsc --noEmit
 npm run test -- --run
 npm run build
 npm run build:extension
-npm run preview
+npm run preview -- --host 127.0.0.1
 ```
 
 Run the production browser checks in a separate terminal with the preview server running. The script uses locally installed Chrome and Edge. Set `XCRYPT_BROWSER` to `chrome` or `msedge` to test just one browser. Set `XCRYPT_ORIGIN` if the preview uses a different port.

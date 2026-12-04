@@ -14,8 +14,10 @@ section, form { padding: 10px; border: 1px solid #30363d; border-radius: 8px; ma
 form, label, .decisions { display: grid; gap: 6px; }
 #approval { border-color: #826337; }
 #approval-target, #approval-handles { overflow-wrap: anywhere; }
+#approval-help { margin-bottom: 8px; color: #c4cdd7; }
 #status { color: #aeb7c2; margin: 8px 0; }
-button, input, select { font: inherit; padding: 6px 8px; border: 1px solid #414a57; border-radius: 5px; background: #171e27; color: inherit; }
+button, input, select { font: inherit; padding: 6px 8px; border: 1px solid #738196; border-radius: 5px; background: #171e27; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #d4a359; outline-offset: 2px; }
 button { cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 button.primary { background: #d4a359; border-color: #d4a359; color: #111; font-weight: 650; }
